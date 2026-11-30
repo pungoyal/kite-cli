@@ -1,10 +1,10 @@
 import { rm } from 'node:fs/promises';
 import { PassThrough } from 'node:stream';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { meetsFloor } from '../src/commands/doctor.js';
 import { ExitCode } from '../src/core/errors.js';
 import { configDir } from '../src/core/paths.js';
 import { run } from '../src/run.js';
+import { meetsFloor } from '../src/runtime.js';
 
 /**
  * doctor is offline, so no network mock is needed. The suite disables the
