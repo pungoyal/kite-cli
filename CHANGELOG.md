@@ -8,6 +8,14 @@ While the version is `0.x`, minor releases may contain breaking changes.
 
 ## [Unreleased]
 
+### Fixed
+
+- **The CLI starts again on Node 22.12–22.14.** undici 8.12.0 and later call
+  `zlib.createZstdDecompress`, which only exists from Node 22.15, so a fresh
+  install that resolved a newer undici crashed on start-up with
+  `Cannot read properties of undefined (reading 'bind')`. undici is now held
+  below 8.12 until the minimum supported Node version is raised.
+
 ## [0.11.0] - 2026-11-02
 
 `kite gtt place` now works while the market is shut. Kite refuses a GTT
