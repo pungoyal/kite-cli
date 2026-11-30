@@ -8,6 +8,13 @@ While the version is `0.x`, minor releases may contain breaking changes.
 
 ## [Unreleased]
 
+## [0.12.1] - 2026-11-30
+
+On Node older than 22.19, kite now stops with a message naming the version it
+needs, instead of crashing with a stack trace. Nothing else changes, so this
+matters most where you don't control the Node version, such as shared servers
+and CI images.
+
 ### Fixed
 
 - **A clear message on an unsupported Node.** npm only warns about the Node
@@ -573,7 +580,8 @@ provenance-backed release from CI).
 - No mutating HTTP verb (`POST`/`PUT`/`DELETE`) is ever retried automatically. A timed-out placement is reconciled against a unique client tag rather than blindly re-sent.
 - Client-side rate limiting per endpoint category, with the documented per-minute and per-day order caps enforced as a runaway-loop backstop.
 
-[Unreleased]: https://github.com/pungoyal/kite-cli/compare/v0.12.0...HEAD
+[Unreleased]: https://github.com/pungoyal/kite-cli/compare/v0.12.1...HEAD
+[0.12.1]: https://github.com/pungoyal/kite-cli/compare/v0.12.0...v0.12.1
 [0.12.0]: https://github.com/pungoyal/kite-cli/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/pungoyal/kite-cli/compare/v0.10.2...v0.11.0
 [0.10.2]: https://github.com/pungoyal/kite-cli/compare/v0.10.1...v0.10.2
