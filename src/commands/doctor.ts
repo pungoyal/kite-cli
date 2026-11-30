@@ -106,7 +106,7 @@ async function doctor(ctx: Context): Promise<void> {
 /** Node must meet the floor declared in package.json `engines`. */
 function checkNode(): Check {
   const current = process.versions.node;
-  const floor = '22.12.0';
+  const floor = '22.19.0';
   return meetsFloor(current, floor)
     ? { name: 'Node runtime', status: 'ok', detail: `v${current}` }
     : {

@@ -45,7 +45,7 @@ features:
 npm install -g @pungoyal/kite-cli
 ```
 
-Requires **Node 22.12 or newer**. Full installation and everyday-usage walkthrough lives in the
+Requires **Node 22.19 or newer**. Full installation and everyday-usage walkthrough lives in the
 [README on GitHub](https://github.com/pungoyal/kite-cli#readme); these pages are the deeper
 reference behind it.
 

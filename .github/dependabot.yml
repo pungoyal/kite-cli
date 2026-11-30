@@ -25,11 +25,6 @@ updates:
       # not the latest — so we never type against APIs missing from Node 22.
       - dependency-name: '@types/node'
         update-types: ['version-update:semver-major']
-      # undici >=8.12 calls zlib.createZstdDecompress at import, which is
-      # missing before Node 22.15 and crashes the CLI on our 22.12 floor.
-      # Lift this together with the `engines` floor and the undici range.
-      - dependency-name: 'undici'
-        versions: ['>=8.12.0']
     groups:
       # Fold routine dev-dependency bumps into a single PR to cut noise; runtime
       # dependencies and any major bump still get their own reviewable PR.
