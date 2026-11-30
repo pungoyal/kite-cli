@@ -6,6 +6,7 @@ import { ExitCode } from '../core/errors.js';
 import { configFile } from '../core/paths.js';
 import { isExpired, timeUntilExpiry } from '../core/session.js';
 import { renderKeyValue } from '../output/table.js';
+import { meetsFloor, NODE_FLOOR } from '../runtime.js';
 import { examples } from './examples.js';
 import type { CommandFactory } from './types.js';
 
@@ -106,7 +107,7 @@ async function doctor(ctx: Context): Promise<void> {
 /** Node must meet the floor declared in package.json `engines`. */
 function checkNode(): Check {
   const current = process.versions.node;
-  const floor = '22.19.0';
+  const floor = NODE_FLOOR;
   return meetsFloor(current, floor)
     ? { name: 'Node runtime', status: 'ok', detail: `v${current}` }
     : {
@@ -211,18 +212,6 @@ function icon(io: Context['io'], status: Status): string {
     case 'fail':
       return io.red('✗');
   }
-}
-
-/** True when `current` is >= `floor`, comparing major.minor.patch numerically. */
-export function meetsFloor(current: string, floor: string): boolean {
-  const c = current.split('.').map((n) => Number.parseInt(n, 10));
-  const f = floor.split('.').map((n) => Number.parseInt(n, 10));
-  for (let i = 0; i < 3; i++) {
-    const a = c[i] ?? 0;
-    const b = f[i] ?? 0;
-    if (a !== b) return a > b;
-  }
-  return true;
 }
 
 /** Bind-and-release probe: can `kite login` open its loopback callback server? */

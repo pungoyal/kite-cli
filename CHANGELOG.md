@@ -8,12 +8,21 @@ While the version is `0.x`, minor releases may contain breaking changes.
 
 ## [Unreleased]
 
+### Fixed
+
+- **A clear message on an unsupported Node.** npm only warns about the Node
+  version a package needs, so 0.12.0 still installs on Node 22.12–22.18. There
+  it either crashed on start-up with a stack trace from inside undici, before
+  `kite doctor` could run, or ran on a Node nothing is tested against. The CLI
+  now checks the Node version before loading anything else, names the version
+  it needs, and exits with code 1.
+
 ## [0.12.0] - 2026-11-30
 
 This release moves to a patched undici, the HTTP client, and so requires
 **Node 22.19 or newer**, up from 22.12. **Everyone should upgrade.** If you are
-on Node 22.12–22.18, upgrade Node first; `kite doctor` checks the version. On
-Node 22.12–22.14, a fresh install of 0.11.0 can already crash on start-up, and
+on Node 22.12–22.18, upgrade Node first (check with `node -v`). On Node
+22.12–22.14, a fresh install of 0.11.0 can already crash on start-up, and
 upgrading Node is the fix for that too.
 
 ### Breaking

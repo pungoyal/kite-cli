@@ -62,7 +62,9 @@ ready-to-use tool, for when you'd rather not write code:
 npm install -g @pungoyal/kite-cli
 ```
 
-Requires **Node 22.19 or newer**.
+Requires **Node 22.19 or newer** (check with `node -v`). Run the same command to
+upgrade, and read the [changelog](https://github.com/pungoyal/kite-cli/blob/main/CHANGELOG.md) first: while the version is
+`0.x`, a minor release can contain breaking changes.
 
 ## Getting started
 

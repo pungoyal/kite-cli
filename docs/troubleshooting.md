@@ -11,6 +11,19 @@ reachability, whether an API secret is stored, the cached session's expiry,
 and whether the login callback port is free. It's the fastest way to rule out
 a local setup problem before treating something as a Kite-side issue.
 
+## `kite` fails on start-up: "kite needs Node … or newer"
+
+**Your Node is older than the CLI supports.** kite needs Node 22.19 or newer
+(check with `node -v`). npm only *warns* when a package needs a newer Node, so
+the install succeeds and the problem shows up the first time you run `kite`.
+Upgrade Node from [nodejs.org](https://nodejs.org/en/download) or with your
+version manager, then run the command again; you don't need to reinstall the
+CLI.
+
+On kite 0.12.0 and earlier, the same problem appears as a crash instead:
+`TypeError: Cannot read properties of undefined (reading 'bind')` from inside
+`undici`. The fix is the same: upgrade Node.
+
 ## "Not logged in" / `whoami` fails, exit code 3
 
 **Most likely: it's after 06:00 IST.** Kite Connect sessions die at 06:00
