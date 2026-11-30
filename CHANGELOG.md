@@ -8,24 +8,34 @@ While the version is `0.x`, minor releases may contain breaking changes.
 
 ## [Unreleased]
 
-Node 22.19 or newer is now required, up from 22.12. **Upgrade Node before
-upgrading the CLI** if you are on 22.12–22.18; `kite doctor` checks this.
+## [0.12.0] - 2026-11-30
 
-### Changed
+This release moves to a patched undici, the HTTP client, and so requires
+**Node 22.19 or newer**, up from 22.12. **Everyone should upgrade.** If you are
+on Node 22.12–22.18, upgrade Node first; `kite doctor` checks the version. On
+Node 22.12–22.14, a fresh install of 0.11.0 can already crash on start-up, and
+upgrading Node is the fix for that too.
 
-- **Requires Node 22.19 or newer.** undici, the HTTP client, needs it: from
-  8.12.0 it calls `zlib.createZstdDecompress` (added in Node 22.15) when it
-  loads, and it declares Node 22.19 as its minimum. On older Node, a fresh
-  install of 0.11.0 could pull a newer undici and crash on start-up with
+### Breaking
+
+- **Requires Node 22.19 or newer.** undici needs it: from 8.12.0 it calls
+  `zlib.createZstdDecompress` (added in Node 22.15) when it loads, and it
+  declares Node 22.19 as its minimum. On older Node, a fresh install of 0.11.0
+  could pull a newer undici and crash on start-up with
   `Cannot read properties of undefined (reading 'bind')`.
 
 ### Security
 
-- **undici upgraded to 8.14.** 8.11.x and earlier are affected by several
+- **undici upgraded to 8.14.** 8.11.x and earlier are affected by eight
   advisories, including GHSA-xjj6-f33q-929c, GHSA-55wc-3pg8-jfw6 and
   GHSA-4w7w-5xrc-9h26. The CLI does not use the most serious paths (custom
   `tls` options, EventSource, the cache interceptor), but it no longer ships a
   vulnerable version.
+
+### Changed
+
+- **Dependencies:** in-range updates to `commander` 15.1, `ws` 8.23,
+  `@clack/prompts` 1.9, and `@napi-rs/keyring` 2.1.2.
 
 ## [0.11.0] - 2026-11-02
 
@@ -554,7 +564,8 @@ provenance-backed release from CI).
 - No mutating HTTP verb (`POST`/`PUT`/`DELETE`) is ever retried automatically. A timed-out placement is reconciled against a unique client tag rather than blindly re-sent.
 - Client-side rate limiting per endpoint category, with the documented per-minute and per-day order caps enforced as a runaway-loop backstop.
 
-[Unreleased]: https://github.com/pungoyal/kite-cli/compare/v0.11.0...HEAD
+[Unreleased]: https://github.com/pungoyal/kite-cli/compare/v0.12.0...HEAD
+[0.12.0]: https://github.com/pungoyal/kite-cli/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/pungoyal/kite-cli/compare/v0.10.2...v0.11.0
 [0.10.2]: https://github.com/pungoyal/kite-cli/compare/v0.10.1...v0.10.2
 [0.10.1]: https://github.com/pungoyal/kite-cli/compare/v0.10.0...v0.10.1
