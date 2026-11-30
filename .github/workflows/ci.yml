@@ -29,8 +29,8 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest]
-        # 22.12 is the floor declared in engines; 24 is Active LTS; 26 is Current.
-        node: ['22.12', '24', '26']
+        # 22.19 is the floor declared in engines; 24 is Active LTS; 26 is Current.
+        node: ['22.19', '24', '26']
         include:
           # A macOS runner exercises the darwin build the Linux jobs never touch:
           # native-module resolution, path handling, the spawned-binary smoke

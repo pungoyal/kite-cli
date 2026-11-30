@@ -6,7 +6,7 @@ Participation in this project is governed by the [Code of Conduct](CODE_OF_CONDU
 
 ## Prerequisites
 
-- **Node 22.12 or newer** (`node -v`).
+- **Node 22.19 or newer** (`node -v`).
 - npm 10+ (bundled with Node). npm 11.10+ is needed for the `min-release-age` install guard in `.npmrc`, but development works without it.
 
 ## Setup

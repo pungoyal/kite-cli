@@ -8,13 +8,24 @@ While the version is `0.x`, minor releases may contain breaking changes.
 
 ## [Unreleased]
 
-### Fixed
+Node 22.19 or newer is now required, up from 22.12. **Upgrade Node before
+upgrading the CLI** if you are on 22.12–22.18; `kite doctor` checks this.
 
-- **The CLI starts again on Node 22.12–22.14.** undici 8.12.0 and later call
-  `zlib.createZstdDecompress`, which only exists from Node 22.15, so a fresh
-  install that resolved a newer undici crashed on start-up with
-  `Cannot read properties of undefined (reading 'bind')`. undici is now held
-  below 8.12 until the minimum supported Node version is raised.
+### Changed
+
+- **Requires Node 22.19 or newer.** undici, the HTTP client, needs it: from
+  8.12.0 it calls `zlib.createZstdDecompress` (added in Node 22.15) when it
+  loads, and it declares Node 22.19 as its minimum. On older Node, a fresh
+  install of 0.11.0 could pull a newer undici and crash on start-up with
+  `Cannot read properties of undefined (reading 'bind')`.
+
+### Security
+
+- **undici upgraded to 8.14.** 8.11.x and earlier are affected by several
+  advisories, including GHSA-xjj6-f33q-929c, GHSA-55wc-3pg8-jfw6 and
+  GHSA-4w7w-5xrc-9h26. The CLI does not use the most serious paths (custom
+  `tls` options, EventSource, the cache interceptor), but it no longer ships a
+  vulnerable version.
 
 ## [0.11.0] - 2026-11-02
 
