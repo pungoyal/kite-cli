@@ -1,4 +1,4 @@
-import { readFile, stat } from 'node:fs/promises';
+import { open, readFile, stat } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import type { Context } from '../context.js';
 import { getSecret, keyringAvailable } from '../core/credentials.js';
@@ -123,9 +123,9 @@ function checkNode(): Check {
 
 async function checkConfigFile(): Promise<Check> {
   const path = configFile();
-  let info: Awaited<ReturnType<typeof stat>>;
+  let handle: Awaited<ReturnType<typeof open>>;
   try {
-    info = await stat(path);
+    handle = await open(path, 'r');
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
       // No file is fine — defaults apply until the first `config set`.
@@ -134,36 +134,43 @@ async function checkConfigFile(): Promise<Check> {
     return { name: 'Config file', status: 'fail', detail: `cannot read ${path}`, hint: (err as Error).message };
   }
 
-  // Windows models permissions through ACLs, not the POSIX mode bits, so the
-  // 0600 assertion only makes sense off Windows.
-  if (process.platform !== 'win32' && (info.mode & 0o077) !== 0) {
-    const mode = (info.mode & 0o777).toString(8).padStart(3, '0');
-    return {
-      name: 'Config file',
-      status: 'warn',
-      detail: `${path} is mode ${mode} (world- or group-readable)`,
-      hint: `Tighten it: chmod 600 ${path}`,
-    };
-  }
-
-  // Zerodha's official `zerodha/kite-cli` also defaults to ~/.config/kite/config.json
-  // on Linux and rewrites it on login/logout. Detect its keys so the two CLIs do not
-  // silently clobber each other's settings or access token.
   try {
-    const raw = JSON.parse(await readFile(path, 'utf8')) as Record<string, unknown>;
-    if (typeof raw === 'object' && raw !== null && ('access_token' in raw || 'app_uuid' in raw)) {
+    const info = await handle.stat();
+    // Windows models permissions through ACLs, not the POSIX mode bits, so the
+    // 0600 assertion only makes sense off Windows.
+    if (process.platform !== 'win32' && (info.mode & 0o077) !== 0) {
+      const mode = (info.mode & 0o777).toString(8).padStart(3, '0');
       return {
         name: 'Config file',
         status: 'warn',
-        detail: `${path} appears to be shared with Zerodha's official kite-cli`,
-        hint: 'Set KITE_CONFIG_DIR (e.g. ~/.config/kite-connect) so the two CLIs do not overwrite each other.',
+        detail: `${path} is mode ${mode} (world- or group-readable)`,
+        hint: `Tighten it: chmod 600 ${path}`,
       };
     }
-  } catch {
-    // JSON validity is already enforced when loadConfig() runs before doctor().
-  }
 
-  return { name: 'Config file', status: 'ok', detail: path };
+    // Zerodha's official `zerodha/kite-cli` also defaults to ~/.config/kite/config.json
+    // on Linux and rewrites it on login/logout. Detect its keys so the two CLIs do not
+    // silently clobber each other's settings or access token.
+    try {
+      const raw = JSON.parse(await handle.readFile('utf8')) as Record<string, unknown>;
+      if (typeof raw === 'object' && raw !== null && ('access_token' in raw || 'app_uuid' in raw)) {
+        return {
+          name: 'Config file',
+          status: 'warn',
+          detail: `${path} appears to be shared with Zerodha's official kite-cli`,
+          hint: 'Set KITE_CONFIG_DIR (e.g. ~/.config/kite-connect) so the two CLIs do not overwrite each other.',
+        };
+      }
+    } catch {
+      // JSON validity is already enforced when loadConfig() runs before doctor().
+    }
+
+    return { name: 'Config file', status: 'ok', detail: path };
+  } catch (err) {
+    return { name: 'Config file', status: 'fail', detail: `cannot read ${path}`, hint: (err as Error).message };
+  } finally {
+    await handle.close();
+  }
 }
 
 async function checkStatePermissions(ctx: Context): Promise<Check> {
