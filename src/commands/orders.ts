@@ -577,6 +577,7 @@ async function placeOrder(ctx: Context, rawOpts: unknown, command: { args: strin
         : []),
       { label: 'Product', value: product },
       { label: 'Variety', value: variety },
+      ...(opts.auctionNumber !== undefined ? [{ label: 'Auction no.', value: opts.auctionNumber }] : []),
       { label: 'Validity', value: validity },
       {
         label: 'Est. value',

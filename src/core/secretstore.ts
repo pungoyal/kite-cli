@@ -102,12 +102,16 @@ export async function decryptFromFile(passphrase: string): Promise<Record<string
   const headerJson = raw.slice(0, newlineAt);
   const body = raw.slice(newlineAt + 1).trim();
 
-  let header: Header;
+  let parsedHeader: unknown;
   try {
-    header = JSON.parse(headerJson) as Header;
+    parsedHeader = JSON.parse(headerJson);
   } catch {
     throw new KiteCliError('Credential file is corrupt (bad header).', ExitCode.Failure);
   }
+  if (parsedHeader === null || typeof parsedHeader !== 'object' || Array.isArray(parsedHeader)) {
+    throw new KiteCliError('Credential file is corrupt (bad header).', ExitCode.Failure);
+  }
+  const header = parsedHeader as Header;
   if (header.v !== 1 || header.kdf !== 'scrypt') {
     throw new KiteCliError(
       `Unsupported credential file version. Re-run \`kite login\` to rewrite it.`,
@@ -189,9 +193,10 @@ function isValidKdfHeader(header: Header): boolean {
   const { N, r, p, salt, nonce } = header;
   if (typeof salt !== 'string' || typeof nonce !== 'string') return false;
   if (!Number.isInteger(N) || !Number.isInteger(r) || !Number.isInteger(p)) return false;
-  // Power of two, at least our floor, bounded so 128*N*r fits inside maxmem.
+  // Power of two, at least our floor, bounded against OpenSSL's exact
+  // allocation formula 128 * r * (N + p + 2) <= maxmem.
   if (N < KDF.N || (N & (N - 1)) !== 0) return false;
-  if (r < 1 || r > 32 || p < 1 || p > 16) return false;
-  if (128 * N * r > KDF.maxmem) return false;
+  if (r < KDF.r || r > 32 || p < 1 || p > 16) return false;
+  if (128 * r * (N + p + 2) > KDF.maxmem) return false;
   return true;
 }

@@ -267,32 +267,51 @@ it('orders reconcile (no tag): lists only orders this CLI placed', async () => {
   expect(ids).toEqual(['111']);
 });
 
-it('holdings: includes T1, pledged collateral, and MTF shares in Qty, Value, and totals', async () => {
+it('holdings: includes T1, pledged collateral, and MTF shares consistently across row and footer', async () => {
   pool()
     .intercept({ path: '/portfolio/holdings', method: 'GET' })
     .reply(200, {
       status: 'success',
       data: [
         {
+          // Kite's top-level `pnl` covers CNC only (191.95 here) and omits MTF.
           tradingsymbol: 'INFY',
           exchange: 'NSE',
-          quantity: 10,
+          quantity: 1,
+          t1_quantity: 0,
+          collateral_quantity: 0,
+          mtf: { quantity: 1000, average_price: 100 },
+          average_price: 161,
+          last_price: 352.95,
+          pnl: 191.95,
+          day_change: 2,
+          day_change_percentage: 0.57,
+        },
+        {
+          // Verify `mtf: null` is accepted by the loose schema.
+          tradingsymbol: 'TCS',
+          exchange: 'NSE',
+          quantity: 5,
           t1_quantity: 5,
-          collateral_quantity: 5,
-          mtf: { quantity: 10, average_price: 1200 },
-          average_price: 1000,
-          last_price: 1500,
-          pnl: 13000,
+          collateral_quantity: 0,
+          mtf: null,
+          average_price: 3000,
+          last_price: 3100,
+          pnl: 1000,
           day_change: 10,
-          day_change_percentage: 0.67,
+          day_change_percentage: 0.32,
         },
       ],
     });
 
-  const code = await invoke(['holdings']);
+  const code = await invoke(['holdings', '--sort', 'pnl']);
   expect(code).toBe(ExitCode.Ok);
-  // Total qty = 10 + 5 + 5 + 10 = 30; Value = 30 * 1500 = 45,000; Invested = 20 * 1000 + 10 * 1200 = 32,000
-  expect(out).toContain('30');
-  expect(out).toContain('45,000.00');
-  expect(out).toContain('32,000.00');
+  // INFY: Qty 1,001; Blended Avg 100.06; Value 3,53,302.95; Invested 1,00,161.00; P&L +2,53,141.95 (+252.74%)
+  expect(out).toContain('1,001');
+  expect(out).toContain('100.06');
+  expect(out).toContain('3,53,302.95');
+  expect(out).toContain('+₹2,53,141.95');
+  expect(out).toContain('+252.74%');
+  // INFY (higher combined P&L) sorts before TCS even though CNC-only h.pnl was lower.
+  expect(out.indexOf('INFY')).toBeLessThan(out.indexOf('TCS'));
 });

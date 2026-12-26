@@ -136,33 +136,38 @@ async function checkConfigFile(): Promise<Check> {
 
   try {
     const info = await handle.stat();
-    // Windows models permissions through ACLs, not the POSIX mode bits, so the
-    // 0600 assertion only makes sense off Windows.
-    if (process.platform !== 'win32' && (info.mode & 0o077) !== 0) {
-      const mode = (info.mode & 0o777).toString(8).padStart(3, '0');
-      return {
-        name: 'Config file',
-        status: 'warn',
-        detail: `${path} is mode ${mode} (world- or group-readable)`,
-        hint: `Tighten it: chmod 600 ${path}`,
-      };
-    }
+    const looseMode =
+      process.platform !== 'win32' && (info.mode & 0o077) !== 0
+        ? (info.mode & 0o777).toString(8).padStart(3, '0')
+        : null;
 
     // Zerodha's official `zerodha/kite-cli` also defaults to ~/.config/kite/config.json
-    // on Linux and rewrites it on login/logout. Detect its keys so the two CLIs do not
-    // silently clobber each other's settings or access token.
+    // on Linux and rewrites it on login/logout. Check this before returning on loose
+    // permissions so a 0644 official config file still surfaces the collision warning.
     try {
       const raw = JSON.parse(await handle.readFile('utf8')) as Record<string, unknown>;
       if (typeof raw === 'object' && raw !== null && ('access_token' in raw || 'app_uuid' in raw)) {
+        const permNote = looseMode ? ` (and is mode ${looseMode})` : '';
         return {
           name: 'Config file',
           status: 'warn',
-          detail: `${path} appears to be shared with Zerodha's official kite-cli`,
+          detail: `${path} appears to be shared with Zerodha's official kite-cli${permNote}`,
           hint: 'Set KITE_CONFIG_DIR (e.g. ~/.config/kite-connect) so the two CLIs do not overwrite each other.',
         };
       }
     } catch {
       // JSON validity is already enforced when loadConfig() runs before doctor().
+    }
+
+    // Windows models permissions through ACLs, not the POSIX mode bits, so the
+    // 0600 assertion only makes sense off Windows.
+    if (looseMode) {
+      return {
+        name: 'Config file',
+        status: 'warn',
+        detail: `${path} is mode ${looseMode} (world- or group-readable)`,
+        hint: `Tighten it: chmod 600 ${path}`,
+      };
     }
 
     return { name: 'Config file', status: 'ok', detail: path };
@@ -179,6 +184,7 @@ async function checkStatePermissions(ctx: Context): Promise<Check> {
   }
   const files = [credentialsFile(), sessionFile(ctx.profile.name)];
   const loose: string[] = [];
+  const unreadable: string[] = [];
   for (const path of files) {
     try {
       const info = await stat(path);
@@ -188,16 +194,19 @@ async function checkStatePermissions(ctx: Context): Promise<Check> {
       }
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
-        return { name: 'State file permissions', status: 'warn', detail: `cannot stat ${path}` };
+        unreadable.push(path);
       }
     }
   }
-  if (loose.length > 0) {
+  if (loose.length > 0 || unreadable.length > 0) {
+    const parts: string[] = [];
+    if (loose.length > 0) parts.push(`world- or group-readable: ${loose.join(', ')}`);
+    if (unreadable.length > 0) parts.push(`cannot stat: ${unreadable.join(', ')}`);
     return {
       name: 'State file permissions',
       status: 'warn',
-      detail: `world- or group-readable: ${loose.join(', ')}`,
-      hint: 'Tighten permissions with `chmod 600` on the listed file(s).',
+      detail: parts.join('; '),
+      hint: loose.length > 0 ? 'Tighten permissions with `chmod 600` on the listed file(s).' : undefined,
     };
   }
   return { name: 'State file permissions', status: 'ok', detail: 'private (0600 or absent)' };

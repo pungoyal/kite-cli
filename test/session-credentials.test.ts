@@ -155,4 +155,23 @@ describe('encrypted-file secret lifecycle', () => {
     await writeFile(credentialsFile(), `${badNonce}\n${Buffer.alloc(32).toString('base64')}\n`, 'utf8');
     await expect(decryptFromFile('test-passphrase')).rejects.toThrow(/invalid salt or nonce/i);
   });
+
+  it('rejects scrypt parameters that exceed OpenSSL maxmem overhead and null headers', async () => {
+    await mkdir(configDir(), { recursive: true });
+    // 128 * 2^18 * 8 === maxmem, so OpenSSL's 128 * r * (N + p + 2) exceeds maxmem.
+    const tooBig = JSON.stringify({
+      v: 1,
+      kdf: 'scrypt',
+      N: 2 ** 18,
+      r: 8,
+      p: 1,
+      salt: Buffer.alloc(16).toString('base64'),
+      nonce: Buffer.alloc(12).toString('base64'),
+    });
+    await writeFile(credentialsFile(), `${tooBig}\n${Buffer.alloc(32).toString('base64')}\n`, 'utf8');
+    await expect(decryptFromFile('test-passphrase')).rejects.toThrow(/invalid KDF parameters/i);
+
+    await writeFile(credentialsFile(), `null\n${Buffer.alloc(32).toString('base64')}\n`, 'utf8');
+    await expect(decryptFromFile('test-passphrase')).rejects.toThrow(/bad header/i);
+  });
 });

@@ -124,13 +124,6 @@ export function setDispatcher(d: Dispatcher | undefined): void {
   sharedDispatcher = d;
 }
 
-/**
- * Find an undici `RequestRetryError` in a thrown error's `cause` chain.
- *
- * Duck-typed on `code` rather than `instanceof`: the error may originate from a
- * different copy of undici than the one we imported, and only the code and
- * `statusCode` are contractual for us.
- */
 const UNDICI_TIMEOUT_CODES = new Set(['UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT']);
 
 function isTimeoutError(err: unknown): boolean {
@@ -144,6 +137,13 @@ function isTimeoutError(err: unknown): boolean {
   return false;
 }
 
+/**
+ * Find an undici `RequestRetryError` in a thrown error's `cause` chain.
+ *
+ * Duck-typed on `code` rather than `instanceof`: the error may originate from a
+ * different copy of undici than the one we imported, and only the code and
+ * `statusCode` are contractual for us.
+ */
 function findRequestRetryError(err: unknown): { statusCode: number } | undefined {
   let current: unknown = err;
   // Bounded — a malformed cause chain must not hang error reporting.

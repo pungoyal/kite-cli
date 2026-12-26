@@ -222,11 +222,11 @@ export const HoldingSchema = z.looseObject({
     .looseObject({
       quantity: z.number().default(0),
       used_quantity: z.number().default(0),
-      average_price: z.number().default(0),
+      average_price: z.number().optional(),
       value: z.number().default(0),
       initial_margin: z.number().default(0),
     })
-    .optional(),
+    .nullish(),
   average_price: z.number().default(0),
   last_price: z.number().default(0),
   close_price: z.number().default(0),

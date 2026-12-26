@@ -72,7 +72,7 @@ function tool<S extends z.ZodType>(
     name,
     description,
     schema,
-    inputSchema: z.toJSONSchema(schema) as Record<string, unknown>,
+    inputSchema: z.toJSONSchema(schema, { io: 'input' }) as Record<string, unknown>,
     annotations: READ_ONLY_ANNOTATIONS,
     handler,
   };

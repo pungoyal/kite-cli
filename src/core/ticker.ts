@@ -334,6 +334,9 @@ export class Ticker extends EventEmitter<TickerEvents> {
     socket.on('pong', () => this.armWatchdog());
 
     socket.on('error', (err: Error) => {
+      // Ignore errors emitted by a socket we already closed/replaced (e.g.
+      // terminate() while CONNECTING still fires an error event on `ws`).
+      if (this.ws !== socket) return;
       // The ws error message can embed the full URL, which carries the access
       // token as a query parameter. Never emit it unredacted.
       this.emit('error', new Error(`${redactUrl(this.opts.endpoints.ws)}: ${redactMessage(err.message, target)}`));
@@ -362,7 +365,7 @@ export class Ticker extends EventEmitter<TickerEvents> {
         this.emit('orderUpdate', payload.data);
         break;
       case 'error':
-        this.emit('error', new Error(String(payload.data ?? 'Ticker error')));
+        this.emit('error', new Error(redactString(String(payload.data ?? 'Ticker error'))));
         break;
       default:
         this.emit('message', payload.data);

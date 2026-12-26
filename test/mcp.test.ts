@@ -189,6 +189,55 @@ describe('buildMcpTools surface', () => {
       expect(tool.annotations?.readOnlyHint).toBe(true);
       expect(tool.annotations?.destructiveHint).toBe(false);
     }
+
+    // `io: 'input'` keeps defaulted fields optional in the advertised JSON Schema.
+    const historical = tools.find((t) => t.name === 'get_historical');
+    expect(historical?.inputSchema['required']).toEqual(['instrument']);
+  });
+
+  it('executes get_historical with defaults and rejects inverted date ranges in-band', async () => {
+    let calledWith: unknown;
+    const tools = buildMcpTools({
+      api: {
+        getHistorical: async (params: unknown) => {
+          calledWith = params;
+          return [['2026-10-01T00:00:00+0530', 100, 110, 95, 105, 1000]];
+        },
+      },
+      instruments: {
+        load: async () => undefined,
+        requireToken: (key: string) => {
+          expect(key).toBe('NSE:INFY');
+          return 408065;
+        },
+      },
+      signal: undefined,
+    } as unknown as Context);
+
+    const mcp = server(tools);
+    const okRes = await mcp.handle({
+      jsonrpc: '2.0',
+      id: 20,
+      method: 'tools/call',
+      params: { name: 'get_historical', arguments: { instrument: 'NSE:INFY' } },
+    });
+    const okResult = okRes?.result as { isError?: boolean; content: Array<{ text: string }> };
+    expect(okResult.isError).toBeUndefined();
+    expect(calledWith).toMatchObject({ instrument_token: 408065, interval: 'day' });
+    expect(JSON.parse(okResult.content[0]!.text)).toHaveLength(1);
+
+    const badRes = await mcp.handle({
+      jsonrpc: '2.0',
+      id: 21,
+      method: 'tools/call',
+      params: {
+        name: 'get_historical',
+        arguments: { instrument: 'NSE:INFY', from: '2026-10-10', to: '2026-10-01' },
+      },
+    });
+    const badResult = badRes?.result as { isError?: boolean; content: Array<{ text: string }> };
+    expect(badResult.isError).toBe(true);
+    expect(badResult.content[0]?.text).toMatch(/start date must not be after end date/i);
   });
 });
 

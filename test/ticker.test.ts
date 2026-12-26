@@ -1,5 +1,9 @@
+import { createServer } from 'node:net';
 import { describe, expect, it } from 'vitest';
-import { divisorFor, isTradable, parseBinaryMessage, parsePacket } from '../src/core/ticker.js';
+import { WebSocketServer } from 'ws';
+import { ENDPOINTS } from '../src/core/config.js';
+import { REDACTED } from '../src/core/redact.js';
+import { divisorFor, isTradable, parseBinaryMessage, parsePacket, Ticker } from '../src/core/ticker.js';
 
 /**
  * Binary tick parsing.
@@ -253,5 +257,65 @@ describe('message framing', () => {
 
   it('returns nothing for an empty buffer', () => {
     expect(parseBinaryMessage(Buffer.alloc(0))).toEqual([]);
+  });
+});
+
+describe('Ticker lifecycle & redaction', () => {
+  it('suppresses socket errors when close() is called while still CONNECTING', async () => {
+    const srv = createServer();
+    await new Promise<void>((resolve) => srv.listen(0, '127.0.0.1', resolve));
+    const address = srv.address() as { port: number };
+
+    try {
+      const ticker = new Ticker({
+        apiKey: 'testkey',
+        accessToken: 'secret-connecting-token',
+        endpoints: { ...ENDPOINTS, ws: `ws://127.0.0.1:${address.port}` },
+        maxRetries: 0,
+      });
+
+      const errors: Error[] = [];
+      ticker.on('error', (err) => errors.push(err));
+
+      ticker.connect();
+      // Close immediately while the TCP handshake/upgrade has not completed.
+      ticker.close();
+
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(errors).toEqual([]);
+    } finally {
+      srv.close();
+    }
+  });
+
+  it('redacts the registered access token from text-frame error events', async () => {
+    const wss = new WebSocketServer({ host: '127.0.0.1', port: 0 });
+    await new Promise<void>((resolve) => wss.once('listening', resolve));
+    const address = wss.address() as { port: number };
+    const secretToken = 'ws-text-frame-secret-9999';
+
+    wss.on('connection', (ws) => {
+      ws.send(JSON.stringify({ type: 'error', data: `rejected token ${secretToken}` }));
+    });
+
+    try {
+      const ticker = new Ticker({
+        apiKey: 'testkey',
+        accessToken: secretToken,
+        endpoints: { ...ENDPOINTS, ws: `ws://127.0.0.1:${address.port}` },
+        maxRetries: 0,
+      });
+
+      const err = await new Promise<Error>((resolve) => {
+        ticker.once('error', resolve);
+        ticker.connect();
+      });
+      ticker.close();
+
+      expect(err.message).not.toContain(secretToken);
+      expect(err.message).toContain(REDACTED);
+    } finally {
+      await new Promise<void>((resolve) => wss.close(() => resolve()));
+    }
   });
 });

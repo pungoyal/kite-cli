@@ -26,9 +26,11 @@ const registeredSecrets = new Set<string>();
  */
 export function registerSecret(value: string | undefined | null): void {
   if (typeof value === 'string' && value.length >= 8) {
-    registeredSecrets.add(value);
+    // Register the encoded form first so a trailing `%` does not leave stray
+    // percent-encoding hex digits after the raw substring matches.
     const encoded = encodeURIComponent(value);
     if (encoded !== value) registeredSecrets.add(encoded);
+    registeredSecrets.add(value);
   }
 }
 

@@ -84,7 +84,7 @@ export async function writePrivateFile(path: string, content: string): Promise<v
   await ensurePrivateDir(dir);
   const tmp = `${path}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`;
   try {
-    await writeFile(tmp, content, { mode: 0o600, encoding: 'utf8' });
+    await writeFile(tmp, content, { mode: 0o600, encoding: 'utf8', flag: 'wx' });
     if (process.platform !== 'win32') {
       await chmod(tmp, 0o600);
     }

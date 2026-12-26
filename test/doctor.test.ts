@@ -75,11 +75,12 @@ describe('kite doctor', () => {
     expect(out).toContain('Login callback port');
   });
 
-  it('warns when config.json appears to be shared with Zerodha official kite-cli', async () => {
+  it('warns when config.json appears to be shared with Zerodha official kite-cli, even if mode 0644', async () => {
     await mkdir(configDir(), { recursive: true });
     await writeFile(configFile(), JSON.stringify({ user_id: 'AB1234', access_token: 'tok', app_uuid: 'u' }), {
-      mode: 0o600,
+      mode: 0o644,
     });
+    if (process.platform !== 'win32') await chmod(configFile(), 0o644);
     const code = await invoke(['doctor', '--json']);
     expect(code).toBe(ExitCode.Ok);
     const doc = JSON.parse(out);
