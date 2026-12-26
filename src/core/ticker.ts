@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events';
 import WebSocket from 'ws';
 import type { Endpoints } from './config.js';
-import { redactUrl } from './redact.js';
+import { redactString, redactUrl, registerSecret } from './redact.js';
 
 /**
  * Kite streaming quotes over WebSocket.
@@ -286,6 +286,7 @@ export class Ticker extends EventEmitter<TickerEvents> {
       maxReconnectDelayMs: options.maxReconnectDelayMs ?? 60_000,
       readTimeoutMs: options.readTimeoutMs ?? 10_000,
     };
+    registerSecret(options.accessToken);
   }
 
   private url(): string {
@@ -333,6 +334,9 @@ export class Ticker extends EventEmitter<TickerEvents> {
     socket.on('pong', () => this.armWatchdog());
 
     socket.on('error', (err: Error) => {
+      // Ignore errors emitted by a socket we already closed/replaced (e.g.
+      // terminate() while CONNECTING still fires an error event on `ws`).
+      if (this.ws !== socket) return;
       // The ws error message can embed the full URL, which carries the access
       // token as a query parameter. Never emit it unredacted.
       this.emit('error', new Error(`${redactUrl(this.opts.endpoints.ws)}: ${redactMessage(err.message, target)}`));
@@ -361,7 +365,7 @@ export class Ticker extends EventEmitter<TickerEvents> {
         this.emit('orderUpdate', payload.data);
         break;
       case 'error':
-        this.emit('error', new Error(String(payload.data ?? 'Ticker error')));
+        this.emit('error', new Error(redactString(String(payload.data ?? 'Ticker error'))));
         break;
       default:
         this.emit('message', payload.data);
@@ -458,9 +462,17 @@ export class Ticker extends EventEmitter<TickerEvents> {
   close(): void {
     this.closedByUser = true;
     this.clearWatchdog();
-    if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
-    this.ws?.close();
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = undefined;
+    }
+    const socket = this.ws;
     this.ws = undefined;
+    if (socket) {
+      // Calling close() on a CONNECTING socket can emit an error before handshake completes.
+      if (socket.readyState === WebSocket.CONNECTING) socket.terminate();
+      else socket.close();
+    }
   }
 }
 
@@ -472,5 +484,5 @@ function toBuffer(data: WebSocket.RawData): Buffer {
 
 /** Strip the connection URL (and therefore the access token) out of an error. */
 function redactMessage(message: string, url: string): string {
-  return message.split(url).join(redactUrl(url));
+  return redactString(message.split(url).join(redactUrl(url)));
 }

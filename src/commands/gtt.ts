@@ -1,5 +1,6 @@
 import type { Context } from '../context.js';
 import {
+  DERIVATIVE_EXCHANGES,
   GTT_ORDER_TYPES,
   type GttOrderType,
   type GttParams,
@@ -146,9 +147,6 @@ ${examples([
     )
     .action(run(deleteGtt));
 };
-
-/** Exchanges where CNC — an equity-delivery product — is not a valid choice. */
-const DERIVATIVE_EXCHANGES = new Set(['NFO', 'MCX', 'BFO', 'CDS', 'BCD', 'NCO']);
 
 function collect(value: string, previous: string[]): string[] {
   return [...previous, value];

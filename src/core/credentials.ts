@@ -112,7 +112,9 @@ export async function keyringAvailable(): Promise<boolean> {
  */
 function filePassphrase(): string | null {
   const value = process.env['KITE_CREDENTIALS_PASSPHRASE'];
-  return value && value !== '' ? value : null;
+  if (!value || value === '') return null;
+  registerSecret(value);
+  return value;
 }
 
 /**
@@ -157,6 +159,7 @@ export async function getSecret(name: SecretName, opts: CredentialStoreOptions):
 
   const passphrase = opts.passphrase ?? filePassphrase();
   if (passphrase) {
+    registerSecret(passphrase);
     const bag = await decryptFromFile(passphrase);
     const value = bag?.[account];
     if (value) {
@@ -184,6 +187,7 @@ export async function setSecret(name: SecretName, value: string, opts: Credentia
       'Set KITE_CREDENTIALS_PASSPHRASE to enable the encrypted file store, or supply credentials via KITE_API_SECRET / KITE_ACCESS_TOKEN.',
     );
   }
+  registerSecret(passphrase);
 
   const existing = (await decryptFromFile(passphrase)) ?? {};
   existing[account] = value;
@@ -197,6 +201,7 @@ export async function deleteSecret(name: SecretName, opts: CredentialStoreOption
 
   const passphrase = opts.passphrase ?? filePassphrase();
   if (passphrase) {
+    registerSecret(passphrase);
     const existing = await decryptFromFile(passphrase);
     if (existing && account in existing) {
       delete existing[account];

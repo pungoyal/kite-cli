@@ -81,6 +81,63 @@ describe('waitForCallback', () => {
     const err = await settled;
     expect(err.exitCode).toBe(ExitCode.Auth);
   });
+
+  it('rejects non-GET requests with 405 without settling the login', async () => {
+    const state = generateState();
+    handle = waitForCallback({ port, path: PATH, state, timeoutMs: 5000 });
+    const settled = handle.promise;
+
+    let postRes: Response | undefined;
+    for (let attempt = 0; attempt < 50; attempt += 1) {
+      try {
+        postRes = await fetch(`http://127.0.0.1:${port}${PATH}?status=success&request_token=x&state=${state}`, {
+          method: 'POST',
+        });
+        break;
+      } catch {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+    }
+    expect(postRes?.status).toBe(405);
+
+    // Valid GET still completes the same login attempt.
+    await hit({ status: 'success', request_token: 'real-tok', state });
+    await expect(settled).resolves.toEqual({ requestToken: 'real-tok' });
+  });
+
+  it('rejects non-loopback Host headers with 403 (DNS rebinding defence)', async () => {
+    const state = generateState();
+    handle = waitForCallback({ port, path: PATH, state, timeoutMs: 5000 });
+    const settled = handle.promise;
+
+    const { request } = await import('node:http');
+    const status = await new Promise<number>((resolve, reject) => {
+      const tryOnce = (left: number) => {
+        const req = request(
+          {
+            host: '127.0.0.1',
+            port,
+            path: `${PATH}?status=success&request_token=x&state=${state}`,
+            headers: { host: 'evil.example:51870' },
+          },
+          (res) => {
+            res.resume();
+            resolve(res.statusCode ?? 0);
+          },
+        );
+        req.on('error', (err) => {
+          if (left > 0) setTimeout(() => tryOnce(left - 1), 20);
+          else reject(err);
+        });
+        req.end();
+      };
+      tryOnce(50);
+    });
+    expect(status).toBe(403);
+
+    await hit({ status: 'success', request_token: 'ok-tok', state });
+    await expect(settled).resolves.toEqual({ requestToken: 'ok-tok' });
+  });
 });
 
 describe('helpers', () => {

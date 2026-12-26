@@ -1,6 +1,8 @@
 import { PassThrough } from 'node:stream';
 import { afterEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
+import { buildMcpTools } from '../src/commands/mcp.js';
+import type { Context } from '../src/context.js';
 import { McpServer, type McpTool } from '../src/core/mcp.js';
 import { clearRegisteredSecrets, registerSecret } from '../src/core/redact.js';
 
@@ -139,6 +141,103 @@ describe('McpServer.handle', () => {
   it('rejects a non-2.0 message with -32600', async () => {
     const res = await server().handle({ jsonrpc: '1.0', id: 9, method: 'ping' });
     expect(res?.error?.code).toBe(-32600);
+  });
+
+  it('rejects null or non-object JSON-RPC payloads with -32600 rather than ignoring them', async () => {
+    const nullRes = await server().handle(null as never);
+    expect(nullRes?.error?.code).toBe(-32600);
+    const arrayRes = await server().handle([] as never);
+    expect(arrayRes?.error?.code).toBe(-32600);
+  });
+
+  it('includes tool annotations when provided', async () => {
+    const annotated = echoTool({ annotations: { readOnlyHint: true, destructiveHint: false } });
+    const res = await server([annotated]).handle({ jsonrpc: '2.0', id: 12, method: 'tools/list' });
+    const tools = (res!.result as { tools: Array<{ annotations?: { readOnlyHint?: boolean } }> }).tools;
+    expect(tools[0]?.annotations).toEqual({ readOnlyHint: true, destructiveHint: false });
+  });
+});
+
+describe('buildMcpTools surface', () => {
+  it('exposes only read-only tools and annotates every tool with readOnlyHint: true', () => {
+    const tools = buildMcpTools({ api: {}, instruments: {}, signal: undefined } as unknown as Context);
+    const names = tools.map((t) => t.name);
+    expect(names).toEqual(
+      expect.arrayContaining([
+        'get_profile',
+        'get_holdings',
+        'get_positions',
+        'get_funds',
+        'get_orders',
+        'get_order_history',
+        'get_trades',
+        'get_gtts',
+        'get_alerts',
+        'get_mf_holdings',
+        'get_mf_orders',
+        'get_mf_sips',
+        'quote',
+        'ltp',
+        'ohlc',
+        'get_historical',
+        'search_instruments',
+      ]),
+    );
+    // Invariant: no mutating tool is ever registered on the MCP server.
+    for (const tool of tools) {
+      expect(tool.name).not.toMatch(/place|modify|cancel|create|delete|convert|authorise/i);
+      expect(tool.annotations?.readOnlyHint).toBe(true);
+      expect(tool.annotations?.destructiveHint).toBe(false);
+    }
+
+    // `io: 'input'` keeps defaulted fields optional in the advertised JSON Schema.
+    const historical = tools.find((t) => t.name === 'get_historical');
+    expect(historical?.inputSchema['required']).toEqual(['instrument']);
+  });
+
+  it('executes get_historical with defaults and rejects inverted date ranges in-band', async () => {
+    let calledWith: unknown;
+    const tools = buildMcpTools({
+      api: {
+        getHistorical: async (params: unknown) => {
+          calledWith = params;
+          return [['2026-10-01T00:00:00+0530', 100, 110, 95, 105, 1000]];
+        },
+      },
+      instruments: {
+        load: async () => undefined,
+        requireToken: (key: string) => {
+          expect(key).toBe('NSE:INFY');
+          return 408065;
+        },
+      },
+      signal: undefined,
+    } as unknown as Context);
+
+    const mcp = server(tools);
+    const okRes = await mcp.handle({
+      jsonrpc: '2.0',
+      id: 20,
+      method: 'tools/call',
+      params: { name: 'get_historical', arguments: { instrument: 'NSE:INFY' } },
+    });
+    const okResult = okRes?.result as { isError?: boolean; content: Array<{ text: string }> };
+    expect(okResult.isError).toBeUndefined();
+    expect(calledWith).toMatchObject({ instrument_token: 408065, interval: 'day' });
+    expect(JSON.parse(okResult.content[0]!.text)).toHaveLength(1);
+
+    const badRes = await mcp.handle({
+      jsonrpc: '2.0',
+      id: 21,
+      method: 'tools/call',
+      params: {
+        name: 'get_historical',
+        arguments: { instrument: 'NSE:INFY', from: '2026-10-10', to: '2026-10-01' },
+      },
+    });
+    const badResult = badRes?.result as { isError?: boolean; content: Array<{ text: string }> };
+    expect(badResult.isError).toBe(true);
+    expect(badResult.content[0]?.text).toMatch(/start date must not be after end date/i);
   });
 });
 

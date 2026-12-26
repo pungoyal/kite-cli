@@ -1,6 +1,7 @@
-import { chmod, mkdir } from 'node:fs/promises';
+import { randomBytes } from 'node:crypto';
+import { chmod, mkdir, rename, unlink, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 /**
  * XDG-compliant paths, with the usual macOS pragmatism: we use ~/.config rather
@@ -70,5 +71,26 @@ export async function ensurePrivateDir(dir: string): Promise<void> {
       // Directory may be owned by another user in a shared setup; the write
       // itself will fail later with a clearer error.
     }
+  }
+}
+
+/**
+ * Atomically write a private file (mode 0600) by staging into a sibling temp
+ * file and renaming into place, so a crash or concurrent invocation cannot
+ * leave a truncated config, session, or encrypted credential store behind.
+ */
+export async function writePrivateFile(path: string, content: string): Promise<void> {
+  const dir = dirname(path);
+  await ensurePrivateDir(dir);
+  const tmp = `${path}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`;
+  try {
+    await writeFile(tmp, content, { mode: 0o600, encoding: 'utf8', flag: 'wx' });
+    if (process.platform !== 'win32') {
+      await chmod(tmp, 0o600);
+    }
+    await rename(tmp, path);
+  } catch (err) {
+    await unlink(tmp).catch(() => undefined);
+    throw err;
   }
 }

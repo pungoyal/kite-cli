@@ -218,6 +218,15 @@ export const HoldingSchema = z.looseObject({
   opening_quantity: z.number().default(0),
   collateral_quantity: z.number().default(0),
   authorised_quantity: z.number().default(0),
+  mtf: z
+    .looseObject({
+      quantity: z.number().default(0),
+      used_quantity: z.number().default(0),
+      average_price: z.number().optional(),
+      value: z.number().default(0),
+      initial_margin: z.number().default(0),
+    })
+    .nullish(),
   average_price: z.number().default(0),
   last_price: z.number().default(0),
   close_price: z.number().default(0),

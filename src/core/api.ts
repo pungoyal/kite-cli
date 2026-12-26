@@ -39,13 +39,16 @@ export type TransactionType = 'BUY' | 'SELL';
 export type OrderType = 'MARKET' | 'LIMIT' | 'SL' | 'SL-M';
 export type Product = 'CNC' | 'NRML' | 'MIS' | 'MTF';
 export type Validity = 'DAY' | 'IOC' | 'TTL';
-export type Exchange = 'NSE' | 'BSE' | 'NFO' | 'CDS' | 'BCD' | 'MCX' | 'BFO';
+export type Exchange = 'NSE' | 'BSE' | 'NFO' | 'CDS' | 'BCD' | 'MCX' | 'BFO' | 'NCO';
 
 export const VARIETIES: Variety[] = ['regular', 'amo', 'co', 'iceberg', 'auction'];
 export const ORDER_TYPES: OrderType[] = ['MARKET', 'LIMIT', 'SL', 'SL-M'];
 export const PRODUCTS: Product[] = ['CNC', 'NRML', 'MIS', 'MTF'];
 export const VALIDITIES: Validity[] = ['DAY', 'IOC', 'TTL'];
-export const EXCHANGES: Exchange[] = ['NSE', 'BSE', 'NFO', 'CDS', 'BCD', 'MCX', 'BFO'];
+export const EXCHANGES: Exchange[] = ['NSE', 'BSE', 'NFO', 'CDS', 'BCD', 'MCX', 'BFO', 'NCO'];
+
+/** Exchanges where CNC (equity delivery) is never valid — callers must name a product. */
+export const DERIVATIVE_EXCHANGES: ReadonlySet<string> = new Set(['NFO', 'MCX', 'BFO', 'CDS', 'BCD', 'NCO']);
 
 /**
  * Kite rejects any MARKET or SL-M order placed or modified over the API without

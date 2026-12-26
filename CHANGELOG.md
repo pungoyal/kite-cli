@@ -8,6 +8,25 @@ While the version is `0.x`, minor releases may contain breaking changes.
 
 ## [Unreleased]
 
+### Security & Hardening
+
+- **Atomic writes for config, sessions, encrypted credentials, and caches.** Local state files now stage to a private `0600` temp file before renaming into place, preventing corruption on crash or concurrent invocations.
+- **Stricter secret redaction and KDF validation.** `registerSecret` now also scrubs URL-encoded forms of secrets; `Ticker` registers its access token and redacts all socket error strings; encrypted-file passphrases are registered with the redactor; and `credentials.enc` validates scrypt KDF parameters (`N`, `r`, `p`) and salt/nonce lengths before calling OpenSSL.
+- **Loopback callback server hardening.** `kite login`'s local callback now refuses non-`GET` methods (HTTP 405) and non-loopback `Host` headers (HTTP 403) to defend against DNS rebinding.
+- **Mid-body timeout and write-error reconciliation.** `KiteClient` now maps body-read timeouts and disconnects to `NetworkError` (so `orders place` triggers automatic tag reconciliation instead of letting a raw transport error escape) and warns against blind retries on timed-out `PUT`/`DELETE` writes too.
+
+### Fixed
+
+- **Pre-flight order validation.** `orders place` now requires `--product` on derivative exchanges (`NFO`, `MCX`, `BFO`, `CDS`, `BCD`, `NCO`), rejects inverted `SL` trigger/limit prices, rejects `disclosed-quantity` above quantity or on `NFO`/`BFO`, validates `--validity-ttl`, iceberg, and `--auction-number` flag combinations, and `orders modify` refuses orders already in a terminal status (`COMPLETE`, `CANCELLED`, `REJECTED`).
+- **Complete holdings totals.** `kite holdings` now includes `t1_quantity`, `collateral_quantity`, and `mtf.quantity` (using `mtf.average_price` for MTF cost basis) consistently across `Qty`, `Value`, `Invested`, `P&L %`, `Day's change`, and `--sort value`.
+- **JSON-RPC robustness in `McpServer`.** Non-object payloads (`null`, arrays) now return `-32600 Invalid Request` instead of being silently dropped as notifications.
+
+### Added
+
+- **Expanded read-only MCP tools and annotations.** `kite mcp` now exposes `get_order_history`, `get_gtts`, `get_alerts`, `get_mf_holdings`, `get_mf_orders`, `get_mf_sips`, and `get_historical`, and advertises `readOnlyHint: true` / `destructiveHint: false` on every tool.
+- **Richer `kite doctor` checks.** `kite doctor` now verifies `0600` permissions on `credentials.enc` and session metadata, checks instrument cache freshness, and warns when `config.json` appears to be shared with Zerodha's official `kite-cli` (suggesting `KITE_CONFIG_DIR`).
+- **`--auction-number` on `orders place` and `NCO` in `EXCHANGES`.**
+
 ## [0.12.1] - 2026-11-30
 
 On Node older than 22.19, kite now stops with a message naming the version it

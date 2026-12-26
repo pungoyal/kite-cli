@@ -1292,3 +1292,118 @@ describe('alerts safety', () => {
     expect(err).toMatch(/16,000/);
   });
 });
+
+describe('order input validation hardening', () => {
+  it('requires --product on derivatives rather than silently defaulting to CNC', async () => {
+    await seedSession();
+    const code = await invoke(['orders', 'place', 'NFO:NIFTY25AUGFUT', '-s', 'BUY', '-q', '75', '--dry-run']);
+    expect(code).toBe(ExitCode.Usage);
+    expect(err).toMatch(/--product is required on NFO/i);
+  });
+
+  it('rejects a BUY SL order whose trigger price exceeds the limit price', async () => {
+    await seedSession();
+    const code = await invoke([
+      'orders',
+      'place',
+      'NSE:INFY',
+      '-s',
+      'BUY',
+      '-q',
+      '1',
+      '-t',
+      'SL',
+      '--trigger-price',
+      '1600',
+      '--price',
+      '1590',
+      '--dry-run',
+    ]);
+    expect(code).toBe(ExitCode.Usage);
+    expect(err).toMatch(/trigger-price cannot be higher than --price/i);
+  });
+
+  it('rejects a SELL SL order whose trigger price is below the limit price', async () => {
+    await seedSession();
+    const code = await invoke([
+      'orders',
+      'place',
+      'NSE:INFY',
+      '-s',
+      'SELL',
+      '-q',
+      '1',
+      '-t',
+      'SL',
+      '--trigger-price',
+      '1590',
+      '--price',
+      '1600',
+      '--dry-run',
+    ]);
+    expect(code).toBe(ExitCode.Usage);
+    expect(err).toMatch(/trigger-price cannot be lower than --price/i);
+  });
+
+  it('rejects disclosed quantity above order quantity and on NFO/BFO', async () => {
+    await seedSession();
+    const tooLarge = await invoke([
+      'orders',
+      'place',
+      'NSE:INFY',
+      '-s',
+      'BUY',
+      '-q',
+      '10',
+      '--disclosed-quantity',
+      '15',
+      '--dry-run',
+    ]);
+    expect(tooLarge).toBe(ExitCode.Usage);
+    expect(err).toMatch(/--disclosed-quantity cannot exceed --quantity/i);
+
+    err = '';
+    const onNfo = await invoke([
+      'orders',
+      'place',
+      'NFO:NIFTY25AUGFUT',
+      '-s',
+      'BUY',
+      '-q',
+      '75',
+      '--product',
+      'NRML',
+      '--disclosed-quantity',
+      '25',
+      '--dry-run',
+    ]);
+    expect(onNfo).toBe(ExitCode.Usage);
+    expect(err).toMatch(/disclosed quantity is not supported on NFO/i);
+  });
+
+  it('rejects mismatched --validity-ttl, iceberg, and auction flags', async () => {
+    await seedSession();
+    expect(
+      await invoke(['orders', 'place', 'NSE:INFY', '-s', 'BUY', '-q', '1', '--validity-ttl', '5', '--dry-run']),
+    ).toBe(ExitCode.Usage);
+    expect(
+      await invoke(['orders', 'place', 'NSE:INFY', '-s', 'BUY', '-q', '10', '--iceberg-legs', '2', '--dry-run']),
+    ).toBe(ExitCode.Usage);
+    expect(
+      await invoke(['orders', 'place', 'NSE:INFY', '-s', 'BUY', '-q', '1', '--variety', 'auction', '--dry-run']),
+    ).toBe(ExitCode.Usage);
+  });
+
+  it('refuses to modify an order that is already in a terminal status', async () => {
+    await seedSession();
+    const pool = agent.get('https://api.kite.trade');
+    pool.intercept({ path: '/orders', method: 'GET' }).reply(200, {
+      status: 'success',
+      data: [{ order_id: '777', status: 'COMPLETE', variety: 'regular', tradingsymbol: 'INFY', exchange: 'NSE' }],
+    });
+
+    const code = await invoke(['orders', 'modify', '777', '-p', '1550', '--yes']);
+    expect(code).toBe(ExitCode.Input);
+    expect(err).toMatch(/already COMPLETE and cannot be modified/i);
+  });
+});

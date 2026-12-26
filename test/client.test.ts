@@ -92,6 +92,57 @@ describe('error mapping', () => {
     expect(error.hint).toMatch(/kite login/);
   });
 
+  it('warns against blind retries when a PUT or DELETE write times out', async () => {
+    const timeoutErr = new DOMException('The operation was aborted due to timeout', 'TimeoutError');
+    pool().intercept({ path: '/orders/regular/123', method: 'PUT' }).replyWithError(timeoutErr);
+
+    const error = await new KiteApi(makeClient())
+      .modifyOrder({ variety: 'regular', order_id: '123', price: 1500 })
+      .catch((e) => e);
+    expect(error).toBeInstanceOf(NetworkError);
+    expect(error.hint).toMatch(/may still have been processed/i);
+  });
+
+  it('maps a socket disconnect mid-body (after 200 headers) to NetworkError', async () => {
+    const { createServer } = await import('node:http');
+    const server = createServer((_req, res) => {
+      // Send a valid 200 header with a declared length, write partial bytes,
+      // then abruptly destroy the socket so fetch() resolves and response.text() fails.
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Content-Length': '100' });
+      res.write('{"status":"suc');
+      res.socket?.destroy();
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const address = server.address() as { port: number };
+
+    try {
+      setDispatcher(undefined);
+      const client = new KiteClient({
+        apiKey: 'testkey',
+        accessToken: 'testtoken',
+        endpoints: { ...ENDPOINTS, api: `http://127.0.0.1:${address.port}` },
+        limiter: new RateLimiter(),
+      });
+      const error = await new KiteApi(client)
+        .placeOrder({
+          variety: 'regular',
+          exchange: 'NSE',
+          tradingsymbol: 'INFY',
+          transaction_type: 'BUY',
+          order_type: 'LIMIT',
+          price: 1500,
+          quantity: 1,
+          product: 'CNC',
+        })
+        .catch((e) => e);
+      expect(error).toBeInstanceOf(NetworkError);
+      expect(error.hint).toMatch(/may still have been processed/i);
+    } finally {
+      setDispatcher(agent);
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
   it.each(['IP 203.0.113.7 is not allowed to place orders for this app.', 'No IPs are configured for this app'])(
     'points a static-IP rejection at the IP whitelist, not at permissions: %s',
     async (message) => {

@@ -1,7 +1,7 @@
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import type { KiteApi } from './api.js';
 import { UsageError } from './errors.js';
-import { cacheDir, ensurePrivateDir, instrumentsCacheFile } from './paths.js';
+import { instrumentsCacheFile, writePrivateFile } from './paths.js';
 import type { Instrument } from './schemas.js';
 
 /**
@@ -244,8 +244,7 @@ export class InstrumentStore {
   }
 
   private async writeCache(cache: InstrumentCache): Promise<void> {
-    await ensurePrivateDir(cacheDir());
-    await writeFile(instrumentsCacheFile(), JSON.stringify(cache), 'utf8');
+    await writePrivateFile(instrumentsCacheFile(), JSON.stringify(cache));
   }
 
   get size(): number {

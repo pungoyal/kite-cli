@@ -1,9 +1,10 @@
-import { stat } from 'node:fs/promises';
+import { open, readFile, stat } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import type { Context } from '../context.js';
 import { getSecret, keyringAvailable } from '../core/credentials.js';
 import { ExitCode } from '../core/errors.js';
-import { configFile } from '../core/paths.js';
+import { isStale } from '../core/instruments.js';
+import { configFile, credentialsFile, instrumentsCacheFile, sessionFile } from '../core/paths.js';
 import { isExpired, timeUntilExpiry } from '../core/session.js';
 import { renderKeyValue } from '../output/table.js';
 import { meetsFloor, NODE_FLOOR } from '../runtime.js';
@@ -54,9 +55,11 @@ async function doctor(ctx: Context): Promise<void> {
   const checks: Check[] = [
     checkNode(),
     await checkConfigFile(),
+    await checkStatePermissions(ctx),
     await checkKeyring(),
     await checkCredentials(ctx),
     checkSession(ctx),
+    await checkInstrumentCache(),
     await checkCallbackPort(ctx),
   ];
 
@@ -120,9 +123,9 @@ function checkNode(): Check {
 
 async function checkConfigFile(): Promise<Check> {
   const path = configFile();
-  let info: Awaited<ReturnType<typeof stat>>;
+  let handle: Awaited<ReturnType<typeof open>>;
   try {
-    info = await stat(path);
+    handle = await open(path, 'r');
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
       // No file is fine — defaults apply until the first `config set`.
@@ -131,18 +134,126 @@ async function checkConfigFile(): Promise<Check> {
     return { name: 'Config file', status: 'fail', detail: `cannot read ${path}`, hint: (err as Error).message };
   }
 
-  // Windows models permissions through ACLs, not the POSIX mode bits, so the
-  // 0600 assertion only makes sense off Windows.
-  if (process.platform !== 'win32' && (info.mode & 0o077) !== 0) {
-    const mode = (info.mode & 0o777).toString(8).padStart(3, '0');
+  try {
+    const info = await handle.stat();
+    const looseMode =
+      process.platform !== 'win32' && (info.mode & 0o077) !== 0
+        ? (info.mode & 0o777).toString(8).padStart(3, '0')
+        : null;
+
+    // Zerodha's official `zerodha/kite-cli` also defaults to ~/.config/kite/config.json
+    // on Linux and rewrites it on login/logout. Check this before returning on loose
+    // permissions so a 0644 official config file still surfaces the collision warning.
+    try {
+      const raw = JSON.parse(await handle.readFile('utf8')) as Record<string, unknown>;
+      if (typeof raw === 'object' && raw !== null && ('access_token' in raw || 'app_uuid' in raw)) {
+        const permNote = looseMode ? ` (and is mode ${looseMode})` : '';
+        return {
+          name: 'Config file',
+          status: 'warn',
+          detail: `${path} appears to be shared with Zerodha's official kite-cli${permNote}`,
+          hint: 'Set KITE_CONFIG_DIR (e.g. ~/.config/kite-connect) so the two CLIs do not overwrite each other.',
+        };
+      }
+    } catch {
+      // JSON validity is already enforced when loadConfig() runs before doctor().
+    }
+
+    // Windows models permissions through ACLs, not the POSIX mode bits, so the
+    // 0600 assertion only makes sense off Windows.
+    if (looseMode) {
+      return {
+        name: 'Config file',
+        status: 'warn',
+        detail: `${path} is mode ${looseMode} (world- or group-readable)`,
+        hint: `Tighten it: chmod 600 ${path}`,
+      };
+    }
+
+    return { name: 'Config file', status: 'ok', detail: path };
+  } catch (err) {
+    return { name: 'Config file', status: 'fail', detail: `cannot read ${path}`, hint: (err as Error).message };
+  } finally {
+    await handle.close();
+  }
+}
+
+async function checkStatePermissions(ctx: Context): Promise<Check> {
+  if (process.platform === 'win32') {
+    return { name: 'State file permissions', status: 'ok', detail: 'managed by Windows ACLs' };
+  }
+  const files = [credentialsFile(), sessionFile(ctx.profile.name)];
+  const loose: string[] = [];
+  const unreadable: string[] = [];
+  for (const path of files) {
+    try {
+      const info = await stat(path);
+      if ((info.mode & 0o077) !== 0) {
+        const mode = (info.mode & 0o777).toString(8).padStart(3, '0');
+        loose.push(`${path} (${mode})`);
+      }
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
+        unreadable.push(path);
+      }
+    }
+  }
+  if (loose.length > 0 || unreadable.length > 0) {
+    const parts: string[] = [];
+    if (loose.length > 0) parts.push(`world- or group-readable: ${loose.join(', ')}`);
+    if (unreadable.length > 0) parts.push(`cannot stat: ${unreadable.join(', ')}`);
     return {
-      name: 'Config file',
+      name: 'State file permissions',
       status: 'warn',
-      detail: `${path} is mode ${mode} (world- or group-readable)`,
-      hint: `Tighten it: chmod 600 ${path}`,
+      detail: parts.join('; '),
+      hint: loose.length > 0 ? 'Tighten permissions with `chmod 600` on the listed file(s).' : undefined,
     };
   }
-  return { name: 'Config file', status: 'ok', detail: path };
+  return { name: 'State file permissions', status: 'ok', detail: 'private (0600 or absent)' };
+}
+
+async function checkInstrumentCache(): Promise<Check> {
+  const path = instrumentsCacheFile();
+  let raw: string;
+  try {
+    raw = await readFile(path, 'utf8');
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
+      return { name: 'Instrument cache', status: 'ok', detail: 'not cached yet (downloads on first use)' };
+    }
+    return { name: 'Instrument cache', status: 'warn', detail: `cannot read ${path}` };
+  }
+  try {
+    const parsed = JSON.parse(raw) as { fetchedAt?: unknown; instruments?: unknown };
+    if (typeof parsed.fetchedAt !== 'string' || !Array.isArray(parsed.instruments)) {
+      return {
+        name: 'Instrument cache',
+        status: 'warn',
+        detail: 'corrupt cache file',
+        hint: 'Run `kite instruments refresh` to rebuild it.',
+      };
+    }
+    if (isStale(parsed.fetchedAt)) {
+      return {
+        name: 'Instrument cache',
+        status: 'warn',
+        detail: `stale (${parsed.instruments.length.toLocaleString('en-IN')} instruments)`,
+        hint: 'Run `kite instruments refresh` for today’s contract list.',
+      };
+    }
+    return {
+      name: 'Instrument cache',
+      status: 'ok',
+      detail: `${parsed.instruments.length.toLocaleString('en-IN')} instruments (fresh)`,
+    };
+  } catch {
+    return {
+      name: 'Instrument cache',
+      status: 'warn',
+      detail: 'corrupt cache file',
+      hint: 'Run `kite instruments refresh` to rebuild it.',
+    };
+  }
 }
 
 async function checkKeyring(): Promise<Check> {

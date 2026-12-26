@@ -28,6 +28,14 @@ import { redact, redactString } from './redact.js';
 /** Latest protocol revision this server speaks. Echoed back if a client asks. */
 const DEFAULT_PROTOCOL_VERSION = '2025-06-18';
 
+/** Optional MCP tool annotations (2025-06-18 spec). */
+export interface McpToolAnnotations {
+  readOnlyHint?: boolean;
+  destructiveHint?: boolean;
+  idempotentHint?: boolean;
+  openWorldHint?: boolean;
+}
+
 /** A tool the agent may call. `schema` validates the arguments before dispatch. */
 export interface McpTool<S extends z.ZodType = z.ZodType> {
   name: string;
@@ -35,6 +43,7 @@ export interface McpTool<S extends z.ZodType = z.ZodType> {
   schema: S;
   /** JSON Schema for the arguments, advertised in `tools/list`. */
   inputSchema: Record<string, unknown>;
+  annotations?: McpToolAnnotations;
   handler: (args: z.infer<S>, signal?: AbortSignal) => Promise<unknown> | unknown;
 }
 
@@ -92,10 +101,13 @@ export class McpServer {
    * with no `id`), which by JSON-RPC must never be answered — even on error.
    */
   async handle(request: JsonRpcRequest): Promise<JsonRpcResponse | null> {
-    const isNotification = request?.id === undefined;
-    const id = request?.id ?? null;
+    if (request === null || typeof request !== 'object' || Array.isArray(request)) {
+      return error(null, INVALID_REQUEST, 'Invalid Request');
+    }
+    const isNotification = request.id === undefined;
+    const id = request.id ?? null;
 
-    if (request?.jsonrpc !== '2.0' || typeof request.method !== 'string') {
+    if (request.jsonrpc !== '2.0' || typeof request.method !== 'string') {
       return isNotification ? null : error(id, INVALID_REQUEST, 'Invalid Request');
     }
 
@@ -133,11 +145,17 @@ export class McpServer {
     };
   }
 
-  private toolList(): Array<{ name: string; description: string; inputSchema: Record<string, unknown> }> {
+  private toolList(): Array<{
+    name: string;
+    description: string;
+    inputSchema: Record<string, unknown>;
+    annotations?: McpToolAnnotations;
+  }> {
     return this.tools.map((tool) => ({
       name: tool.name,
       description: tool.description,
       inputSchema: tool.inputSchema,
+      ...(tool.annotations ? { annotations: tool.annotations } : {}),
     }));
   }
 

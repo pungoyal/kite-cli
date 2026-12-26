@@ -781,7 +781,8 @@ Options:
                              "MARKET")
   -p, --price <price>        Limit price (required for LIMIT and SL)
   --trigger-price <price>    Trigger price (required for SL and SL-M)
-  --product <product>        Product (CNC, NRML, MIS, MTF) (default: "CNC")
+  --product <product>        Product (CNC, NRML, MIS, MTF); defaults to CNC on
+                             equity, required on derivatives
   --variety <variety>        Variety (regular, amo, co, iceberg, auction)
                              (default: "regular")
   --validity <validity>      Validity (DAY, IOC, TTL) (default: "DAY")
@@ -789,6 +790,8 @@ Options:
   --disclosed-quantity <n>   Disclosed quantity
   --iceberg-legs <n>         Number of iceberg legs (2-50)
   --iceberg-quantity <n>     Quantity per iceberg leg
+  --auction-number <id>      Auction identifier (required when --variety is
+                             auction)
   --market-protection <pct>  Market protection for MARKET/SL-M: a % band (>0 to
                              100), or -1 for Kite's automatic band (the default)
   --autoslice                Auto-split into up to 10 orders if quantity exceeds
