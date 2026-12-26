@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import {
   clearRegisteredSecrets,
   maskSecret,
+  REDACTED,
   redact,
   redactString,
   redactUrl,
@@ -190,5 +191,15 @@ describe('robustness', () => {
     expect(masked).not.toContain(ACCESS_TOKEN);
     // Enough to identify which credential it is.
     expect(masked.endsWith(ACCESS_TOKEN.slice(-4))).toBe(true);
+  });
+
+  it('scrubs URL-encoded forms of registered secrets', () => {
+    const special = 'tok+with/slash=end';
+    registerSecret(special);
+    const encoded = encodeURIComponent(special);
+    expect(encoded).not.toBe(special);
+    const scrubbed = redactString(`https://example.test/?q=${encoded}`);
+    expect(scrubbed).not.toContain(encoded);
+    expect(scrubbed).toContain(REDACTED);
   });
 });

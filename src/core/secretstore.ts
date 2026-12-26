@@ -1,8 +1,8 @@
 import { createCipheriv, createDecipheriv, randomBytes, scrypt as scryptCb, timingSafeEqual } from 'node:crypto';
-import { chmod, readFile, unlink, writeFile } from 'node:fs/promises';
+import { readFile, unlink } from 'node:fs/promises';
 import { promisify } from 'node:util';
 import { ExitCode, KiteCliError } from './errors.js';
-import { configDir, credentialsFile, ensurePrivateDir } from './paths.js';
+import { credentialsFile, writePrivateFile } from './paths.js';
 
 const scrypt = promisify(scryptCb) as (
   password: string | Buffer,
@@ -82,12 +82,7 @@ export async function encryptToFile(secrets: Record<string, string>, passphrase:
 
   const payload = `${headerJson}\n${Buffer.concat([ciphertext, tag]).toString('base64')}\n`;
 
-  await ensurePrivateDir(configDir());
-  const path = credentialsFile();
-  await writeFile(path, payload, { mode: 0o600, encoding: 'utf8' });
-  if (process.platform !== 'win32') {
-    await chmod(path, 0o600);
-  }
+  await writePrivateFile(credentialsFile(), payload);
 }
 
 export async function decryptFromFile(passphrase: string): Promise<Record<string, string> | null> {
@@ -119,9 +114,23 @@ export async function decryptFromFile(passphrase: string): Promise<Record<string
       ExitCode.Failure,
     );
   }
+  if (!isValidKdfHeader(header)) {
+    throw new KiteCliError(
+      'Credential file has invalid KDF parameters.',
+      ExitCode.Failure,
+      'Re-run `kite login` to rewrite the credential file.',
+    );
+  }
 
   const salt = Buffer.from(header.salt, 'base64');
   const nonce = Buffer.from(header.nonce, 'base64');
+  if (salt.length !== 16 || nonce.length !== 12) {
+    throw new KiteCliError(
+      'Credential file is corrupt (invalid salt or nonce).',
+      ExitCode.Failure,
+      'Re-run `kite login` to rewrite the credential file.',
+    );
+  }
   const key = await deriveKey(passphrase, salt, {
     N: header.N,
     r: header.r,
@@ -173,4 +182,16 @@ export function safeEqual(a: string, b: string): boolean {
   const bufB = Buffer.from(b, 'utf8');
   if (bufA.length !== bufB.length) return false;
   return timingSafeEqual(bufA, bufB);
+}
+
+/** Reject malformed, downgraded, or DoS-sized scrypt parameters before calling OpenSSL. */
+function isValidKdfHeader(header: Header): boolean {
+  const { N, r, p, salt, nonce } = header;
+  if (typeof salt !== 'string' || typeof nonce !== 'string') return false;
+  if (!Number.isInteger(N) || !Number.isInteger(r) || !Number.isInteger(p)) return false;
+  // Power of two, at least our floor, bounded so 128*N*r fits inside maxmem.
+  if (N < KDF.N || (N & (N - 1)) !== 0) return false;
+  if (r < 1 || r > 32 || p < 1 || p > 16) return false;
+  if (128 * N * r > KDF.maxmem) return false;
+  return true;
 }

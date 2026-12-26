@@ -170,6 +170,18 @@ export function waitForCallback(opts: CallbackServerOptions): {
     };
 
     const handler = (req: IncomingMessage, res: ServerResponse) => {
+      if (req.method !== 'GET') {
+        res.writeHead(405, { 'Content-Type': 'text/plain', Allow: 'GET' });
+        res.end('Method not allowed');
+        return;
+      }
+
+      if (!isLoopbackHost(req.headers.host, opts.port)) {
+        res.writeHead(403, { 'Content-Type': 'text/plain' });
+        res.end('Forbidden');
+        return;
+      }
+
       const url = new URL(req.url ?? '/', `http://127.0.0.1:${opts.port}`);
 
       if (url.pathname !== opts.path) {
@@ -302,6 +314,20 @@ function escapeHtml(value: string): string {
 
 export function redirectUrlFor(port: number, path: string): string {
   return `http://127.0.0.1:${port}${path}`;
+}
+
+/** Reject non-loopback Host headers to defend the callback against DNS rebinding. */
+function isLoopbackHost(host: string | undefined, port: number): boolean {
+  if (!host) return false;
+  const lower = host.toLowerCase();
+  return (
+    lower === `127.0.0.1:${port}` ||
+    lower === `localhost:${port}` ||
+    lower === `[::1]:${port}` ||
+    lower === '127.0.0.1' ||
+    lower === 'localhost' ||
+    lower === '[::1]'
+  );
 }
 
 /**

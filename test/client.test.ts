@@ -92,6 +92,39 @@ describe('error mapping', () => {
     expect(error.hint).toMatch(/kite login/);
   });
 
+  it('warns against blind retries when a PUT or DELETE write times out', async () => {
+    const timeoutErr = new DOMException('The operation was aborted due to timeout', 'TimeoutError');
+    pool().intercept({ path: '/orders/regular/123', method: 'PUT' }).replyWithError(timeoutErr);
+
+    const error = await new KiteApi(makeClient())
+      .modifyOrder({ variety: 'regular', order_id: '123', price: 1500 })
+      .catch((e) => e);
+    expect(error).toBeInstanceOf(NetworkError);
+    expect(error.hint).toMatch(/may still have been processed/i);
+  });
+
+  it('maps a failure while reading the response body to NetworkError', async () => {
+    pool()
+      .intercept({ path: '/orders/regular', method: 'POST' })
+      .reply(200, () => {
+        throw new Error('socket hang up mid-body');
+      });
+
+    const error = await new KiteApi(makeClient())
+      .placeOrder({
+        variety: 'regular',
+        exchange: 'NSE',
+        tradingsymbol: 'INFY',
+        transaction_type: 'BUY',
+        order_type: 'LIMIT',
+        price: 1500,
+        quantity: 1,
+        product: 'CNC',
+      })
+      .catch((e) => e);
+    expect(error).toBeInstanceOf(NetworkError);
+  });
+
   it.each(['IP 203.0.113.7 is not allowed to place orders for this app.', 'No IPs are configured for this app'])(
     'points a static-IP rejection at the IP whitelist, not at permissions: %s',
     async (message) => {

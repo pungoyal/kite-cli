@@ -2,6 +2,8 @@ import { access, mkdir, rm, writeFile } from 'node:fs/promises';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { deleteAllSecrets, deleteSecret, getSecret, setSecret, usingEnvCredentials } from '../src/core/credentials.js';
 import { configDir, credentialsFile, sessionFile } from '../src/core/paths.js';
+import { clearRegisteredSecrets, REDACTED, redactString } from '../src/core/redact.js';
+import { decryptFromFile } from '../src/core/secretstore.js';
 import { loadSessionMeta, type SessionMeta, timeUntilExpiry } from '../src/core/session.js';
 
 /**
@@ -114,5 +116,43 @@ describe('encrypted-file secret lifecycle', () => {
     await deleteAllSecrets({ scope: '' });
     expect(await getSecret('access_token', { scope: '' })).toBeNull();
     expect(await getSecret('api_secret', { scope: '' })).toBeNull();
+  });
+
+  it('registers the encrypted-file passphrase with the redactor', async () => {
+    clearRegisteredSecrets();
+    process.env['KITE_CREDENTIALS_PASSPHRASE'] = 'super-secret-passphrase';
+    await setSecret('api_secret', 'shh', { scope: '' });
+    expect(redactString('failed with super-secret-passphrase')).toContain(REDACTED);
+    expect(redactString('failed with super-secret-passphrase')).not.toContain('super-secret-passphrase');
+  });
+
+  it('rejects downgraded or malformed KDF parameters before invoking scrypt', async () => {
+    await mkdir(configDir(), { recursive: true });
+    const badHeader = JSON.stringify({
+      v: 1,
+      kdf: 'scrypt',
+      N: 1024, // below KDF floor
+      r: 8,
+      p: 1,
+      salt: Buffer.alloc(16).toString('base64'),
+      nonce: Buffer.alloc(12).toString('base64'),
+    });
+    await writeFile(credentialsFile(), `${badHeader}\n${Buffer.alloc(32).toString('base64')}\n`, 'utf8');
+    await expect(decryptFromFile('test-passphrase')).rejects.toThrow(/invalid KDF parameters/i);
+  });
+
+  it('rejects malformed salt or nonce lengths cleanly', async () => {
+    await mkdir(configDir(), { recursive: true });
+    const badNonce = JSON.stringify({
+      v: 1,
+      kdf: 'scrypt',
+      N: 2 ** 17,
+      r: 8,
+      p: 1,
+      salt: Buffer.alloc(16).toString('base64'),
+      nonce: Buffer.alloc(4).toString('base64'),
+    });
+    await writeFile(credentialsFile(), `${badNonce}\n${Buffer.alloc(32).toString('base64')}\n`, 'utf8');
+    await expect(decryptFromFile('test-passphrase')).rejects.toThrow(/invalid salt or nonce/i);
   });
 });

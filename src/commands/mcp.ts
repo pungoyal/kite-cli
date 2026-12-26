@@ -1,7 +1,10 @@
 import { readFileSync } from 'node:fs';
 import { z } from 'zod';
 import type { Context } from '../context.js';
-import { McpServer, type McpTool } from '../core/mcp.js';
+import { HISTORICAL_INTERVALS, parseInterval } from '../core/api.js';
+import { UsageError } from '../core/errors.js';
+import { McpServer, type McpTool, type McpToolAnnotations } from '../core/mcp.js';
+import { parseUserDate } from '../output/format.js';
 import { examples } from './examples.js';
 import type { CommandFactory } from './types.js';
 
@@ -35,7 +38,30 @@ const searchArg = z.object({
   limit: z.number().int().positive().max(100).optional().describe('Maximum results (default 25)'),
 });
 
-/** Build one tool, deriving its advertised JSON Schema from the zod schema. */
+const orderIdArg = z.object({
+  order_id: z.string().min(1).describe('Kite order ID'),
+});
+
+const historicalArg = z.object({
+  instrument: z.string().min(1).describe('Instrument as EXCHANGE:TRADINGSYMBOL, e.g. NSE:INFY'),
+  interval: z
+    .enum(HISTORICAL_INTERVALS)
+    .default('day')
+    .describe(`Candle interval: ${HISTORICAL_INTERVALS.join(', ')}`),
+  from: z.string().default('30d').describe('Start date (YYYY-MM-DD or relative offset like 30d)'),
+  to: z.string().default('today').describe('End date (YYYY-MM-DD or today)'),
+  oi: z.boolean().optional().describe('Include open interest'),
+  continuous: z.boolean().optional().describe('Stitch expired futures contracts'),
+});
+
+const READ_ONLY_ANNOTATIONS: McpToolAnnotations = {
+  readOnlyHint: true,
+  destructiveHint: false,
+  idempotentHint: true,
+  openWorldHint: true,
+};
+
+/** Build one read-only tool, deriving its advertised JSON Schema from the zod schema. */
 function tool<S extends z.ZodType>(
   name: string,
   description: string,
@@ -47,22 +73,33 @@ function tool<S extends z.ZodType>(
     description,
     schema,
     inputSchema: z.toJSONSchema(schema) as Record<string, unknown>,
+    annotations: READ_ONLY_ANNOTATIONS,
     handler,
   };
 }
 
 /** The read-only Kite surface exposed to an agent. */
-function buildTools(ctx: Context): McpTool[] {
+export function buildMcpTools(ctx: Context): McpTool[] {
   const { api, instruments, signal } = ctx;
   const noArgs = z.object({});
 
   return [
     tool('get_profile', 'The authenticated Kite user profile.', noArgs, () => api.getProfile(signal)),
-    tool('get_holdings', 'Long-term holdings with average price and P&L.', noArgs, () => api.getHoldings(signal)),
+    tool('get_holdings', 'Long-term equity holdings with average price and P&L.', noArgs, () =>
+      api.getHoldings(signal),
+    ),
     tool('get_positions', 'Open positions (intraday and overnight).', noArgs, () => api.getPositions(signal)),
     tool('get_funds', 'Available margins and cash balance.', noArgs, () => api.getMargins(signal)),
     tool('get_orders', "Today's orderbook, including status and fills.", noArgs, () => api.getOrders(signal)),
+    tool('get_order_history', 'Full state transition history for one order.', orderIdArg, (a) =>
+      api.getOrderHistory(a.order_id, signal),
+    ),
     tool('get_trades', "Today's executed trades.", noArgs, () => api.getTrades(signal)),
+    tool('get_gtts', 'Standing Good Till Triggered (GTT) triggers.', noArgs, () => api.getGtts(signal)),
+    tool('get_alerts', 'Configured Kite price and ATO alerts.', noArgs, () => api.getAlerts(signal)),
+    tool('get_mf_holdings', 'Mutual fund holdings with NAV and P&L.', noArgs, () => api.getMfHoldings(signal)),
+    tool('get_mf_orders', 'Mutual fund orders from the last 7 days.', noArgs, () => api.getMfOrders(signal)),
+    tool('get_mf_sips', 'Active and paused mutual fund SIPs.', noArgs, () => api.getMfSips(signal)),
     tool('quote', 'Full market quotes for one or more instruments.', instrumentsArg, (a) =>
       api.getQuote(a.instruments, signal),
     ),
@@ -71,6 +108,31 @@ function buildTools(ctx: Context): McpTool[] {
     ),
     tool('ohlc', 'Open/high/low/close plus last price for one or more instruments.', instrumentsArg, (a) =>
       api.getOhlc(a.instruments, signal),
+    ),
+    tool(
+      'get_historical',
+      'Historical OHLCV candles for an instrument (requires Kite Historical Data add-on).',
+      historicalArg,
+      async (a) => {
+        const from = parseUserDate(a.from);
+        const to = parseUserDate(a.to);
+        if (!from) throw new UsageError(`Could not parse from date "${a.from}".`);
+        if (!to) throw new UsageError(`Could not parse to date "${a.to}".`);
+        if (from.getTime() > to.getTime()) throw new UsageError('Start date must not be after end date.');
+        await instruments.load({ signal });
+        const token = instruments.requireToken(a.instrument);
+        return api.getHistorical(
+          {
+            instrument_token: token,
+            interval: parseInterval(a.interval),
+            from,
+            to,
+            ...(a.oi !== undefined ? { oi: a.oi } : {}),
+            ...(a.continuous !== undefined ? { continuous: a.continuous } : {}),
+          },
+          signal,
+        );
+      },
     ),
     tool('search_instruments', 'Find tradeable instruments by symbol or name.', searchArg, async (a) => {
       await instruments.load({ signal });
@@ -91,7 +153,7 @@ async function mcp(ctx: Context): Promise<void> {
   const server = new McpServer({
     name: 'kite-cli',
     version: VERSION,
-    tools: buildTools(ctx),
+    tools: buildMcpTools(ctx),
     signal: ctx.signal,
   });
 

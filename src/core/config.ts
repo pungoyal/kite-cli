@@ -1,7 +1,7 @@
-import { chmod, readFile, writeFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { z } from 'zod';
 import { ExitCode, KiteCliError } from './errors.js';
-import { configDir, configFile, ensurePrivateDir } from './paths.js';
+import { configFile, writePrivateFile } from './paths.js';
 
 /**
  * User configuration, persisted at ~/.config/kite/config.json.
@@ -129,15 +129,7 @@ export async function loadConfig(): Promise<Config> {
 }
 
 export async function saveConfig(config: Config): Promise<void> {
-  await ensurePrivateDir(configDir());
-  const path = configFile();
-  await writeFile(path, `${JSON.stringify(config, null, 2)}\n`, {
-    mode: 0o600,
-    encoding: 'utf8',
-  });
-  if (process.platform !== 'win32') {
-    await chmod(path, 0o600);
-  }
+  await writePrivateFile(configFile(), `${JSON.stringify(config, null, 2)}\n`);
 }
 
 /**

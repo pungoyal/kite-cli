@@ -28,19 +28,28 @@ it, exactly as you would any other order.
 | Tool | Arguments | Returns |
 |---|---|---|
 | `get_profile` | — | The authenticated Kite user profile |
-| `get_holdings` | — | Long-term holdings with average price and P&L |
+| `get_holdings` | — | Long-term equity holdings with average price and P&L |
 | `get_positions` | — | Open positions (intraday and overnight) |
 | `get_funds` | — | Available margins and cash balance |
 | `get_orders` | — | Today's orderbook, including status and fills |
+| `get_order_history` | `order_id` | Full state transition history for one order |
 | `get_trades` | — | Today's executed trades |
+| `get_gtts` | — | Standing Good Till Triggered (GTT) triggers |
+| `get_alerts` | — | Configured Kite price and ATO alerts |
+| `get_mf_holdings` | — | Mutual fund holdings with NAV and P&L |
+| `get_mf_orders` | — | Mutual fund orders from the last 7 days |
+| `get_mf_sips` | — | Active and paused mutual fund SIPs |
 | `quote` | `instruments: string[]` | Full market quotes |
 | `ltp` | `instruments: string[]` | Last traded price |
 | `ohlc` | `instruments: string[]` | Open/high/low/close plus last price |
+| `get_historical` | `instrument`, `interval?`, `from?`, `to?`, `oi?`, `continuous?` | Historical OHLCV candles |
 | `search_instruments` | `query`, `exchange?`, `type?`, `limit?` | Matching tradeable instruments |
 
 Instruments are given as `EXCHANGE:TRADINGSYMBOL`, e.g. `NSE:INFY`. Each tool
 advertises a JSON Schema for its arguments (derived from the same zod schema that
-validates them), so a well-behaved client can construct calls without guessing.
+validates them) and MCP tool annotations (`readOnlyHint: true`,
+`destructiveHint: false`), so a well-behaved client can construct calls without
+guessing.
 
 ## Setup
 

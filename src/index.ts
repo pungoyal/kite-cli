@@ -45,6 +45,7 @@ export {
   McpServer,
   type McpServerOptions,
   type McpTool,
+  type McpToolAnnotations,
 } from './core/mcp.js';
 export {
   MfInstrumentStore,

@@ -27,6 +27,8 @@ const registeredSecrets = new Set<string>();
 export function registerSecret(value: string | undefined | null): void {
   if (typeof value === 'string' && value.length >= 8) {
     registeredSecrets.add(value);
+    const encoded = encodeURIComponent(value);
+    if (encoded !== value) registeredSecrets.add(encoded);
   }
 }
 

@@ -131,6 +131,19 @@ export function setDispatcher(d: Dispatcher | undefined): void {
  * different copy of undici than the one we imported, and only the code and
  * `statusCode` are contractual for us.
  */
+const UNDICI_TIMEOUT_CODES = new Set(['UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT']);
+
+function isTimeoutError(err: unknown): boolean {
+  let current: unknown = err;
+  for (let depth = 0; current !== null && typeof current === 'object' && depth < 8; depth += 1) {
+    const candidate = current as { name?: unknown; code?: unknown; cause?: unknown };
+    if (candidate.name === 'TimeoutError') return true;
+    if (typeof candidate.code === 'string' && UNDICI_TIMEOUT_CODES.has(candidate.code)) return true;
+    current = candidate.cause;
+  }
+  return false;
+}
+
 function findRequestRetryError(err: unknown): { statusCode: number } | undefined {
   let current: unknown = err;
   // Bounded — a malformed cause chain must not hang error reporting.
@@ -245,6 +258,7 @@ export class KiteClient {
     }
 
     let response: FetchResponse;
+    let text: string;
     try {
       // Use undici's own `fetch`, not the global one. The global fetch only
       // began honouring the per-request `dispatcher` option in recent Node
@@ -259,11 +273,13 @@ export class KiteClient {
         signal,
         dispatcher: dispatcher(),
       });
+      // Read the body inside the same try/catch so a timeout or socket reset
+      // mid-response still surfaces as NetworkError (and triggers order
+      // reconciliation on ambiguous writes) instead of escaping raw.
+      text = await response.text();
     } catch (err) {
       throw this.toNetworkError(err, opts.method, url);
     }
-
-    const text = await response.text();
 
     if (this.debug) {
       this.onDebug(`← ${response.status} ${redactString(text.slice(0, 2000))}`);
@@ -273,12 +289,13 @@ export class KiteClient {
   }
 
   private toNetworkError(err: unknown, method: string, url: URL): Error {
-    if (err instanceof Error && err.name === 'TimeoutError') {
+    const isWrite = method === 'POST' || method === 'PUT' || method === 'DELETE';
+    const writeHint =
+      'The request may still have been processed by Kite. Check your account state (e.g. `kite orders list`) before retrying.';
+    if (isTimeoutError(err)) {
       return new NetworkError(
         `Request timed out: ${method} ${redactString(url.pathname)}`,
-        method === 'POST'
-          ? 'The order may still have been received. Run `kite orders list` to check before retrying.'
-          : 'Check your connection and retry.',
+        isWrite ? writeHint : 'Check your connection and retry.',
       );
     }
     if (err instanceof Error && err.name === 'AbortError') {
@@ -308,7 +325,10 @@ export class KiteClient {
     const cause = err instanceof Error ? err.cause : undefined;
     const causeMessage = cause instanceof Error ? cause.message : cause !== undefined ? String(cause) : undefined;
     const detail = causeMessage && causeMessage !== message ? `${message}: ${causeMessage}` : message;
-    return new NetworkError(`Could not reach Kite: ${redactString(detail)}`, 'Check your network connection.');
+    return new NetworkError(
+      `Could not reach Kite: ${redactString(detail)}`,
+      isWrite ? writeHint : 'Check your network connection.',
+    );
   }
 
   private handleResponse<S extends z.ZodType>(response: FetchResponse, text: string, schema: S, url: URL): z.infer<S> {
@@ -390,6 +410,7 @@ export class KiteClient {
     const signal = opts.signal ? AbortSignal.any([opts.signal, timeout]) : timeout;
 
     let response: FetchResponse;
+    let text: string;
     try {
       response = await fetch(url, {
         method: 'GET',
@@ -398,20 +419,21 @@ export class KiteClient {
         // undici's fetch (see request()) so the dispatcher is always honoured.
         dispatcher: dispatcher(),
       });
+      if (!response.ok) {
+        throw new KiteApiError({
+          message: `Could not download ${redactString(url.pathname)} (HTTP ${response.status}).`,
+          status: response.status,
+          errorType: 'GeneralException',
+          hint: hintForApiError(response.status, 'GeneralException'),
+        });
+      }
+      // fetch transparently decompresses gzip via Content-Encoding.
+      text = await response.text();
     } catch (err) {
+      if (err instanceof KiteCliError) throw err;
       throw this.toNetworkError(err, 'GET', url);
     }
-
-    if (!response.ok) {
-      throw new KiteApiError({
-        message: `Could not download ${redactString(url.pathname)} (HTTP ${response.status}).`,
-        status: response.status,
-        errorType: 'GeneralException',
-        hint: hintForApiError(response.status, 'GeneralException'),
-      });
-    }
-    // fetch transparently decompresses gzip via Content-Encoding.
-    return response.text();
+    return text;
   }
 
   /** Redacted diagnostics for `--debug`. Never includes the Authorization header. */

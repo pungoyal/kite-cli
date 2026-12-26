@@ -92,30 +92,47 @@ export const portfolioCommands: CommandFactory = (program, run) => {
   void convert;
 };
 
+/**
+ * Total shares held for a row. Kite reports free demat (`quantity`), unsettled
+ * T+1 (`t1_quantity`), pledged (`collateral_quantity`) and MTF (`mtf.quantity`)
+ * in separate buckets — using `quantity` alone understates both value and P&L%.
+ */
+export function totalHoldingQuantity(h: Holding): number {
+  return h.quantity + h.t1_quantity + h.collateral_quantity + (h.mtf?.quantity ?? 0);
+}
+
+/** Cost basis across demat/T1/pledged shares plus MTF shares at their own average price. */
+export function holdingInvestedValue(h: Holding): number {
+  const mtfQty = h.mtf?.quantity ?? 0;
+  const nonMtfQty = h.quantity + h.t1_quantity + h.collateral_quantity;
+  const mtfAvg = h.mtf?.average_price ?? h.average_price;
+  return h.average_price * nonMtfQty + mtfAvg * mtfQty;
+}
+
 async function holdings(ctx: Context, opts: { sort?: string }): Promise<void> {
   ctx.requireSession();
   const rows = await ctx.api.getHoldings(ctx.signal);
 
   const sorted = [...rows].sort(sorter(opts.sort ?? 'value'));
 
-  const totalInvested = sorted.reduce((sum, h) => sum + h.average_price * h.quantity, 0);
-  const totalCurrent = sorted.reduce((sum, h) => sum + h.last_price * h.quantity, 0);
+  const totalInvested = sorted.reduce((sum, h) => sum + holdingInvestedValue(h), 0);
+  const totalCurrent = sorted.reduce((sum, h) => sum + h.last_price * totalHoldingQuantity(h), 0);
   const totalPnl = totalCurrent - totalInvested;
-  const totalDayChange = sorted.reduce((sum, h) => sum + h.day_change * h.quantity, 0);
+  const totalDayChange = sorted.reduce((sum, h) => sum + h.day_change * totalHoldingQuantity(h), 0);
 
   const columns: Array<Column<Holding>> = [
     { header: 'Symbol', value: (h, io) => io.bold(h.tradingsymbol) },
     { header: 'Exch', value: (h) => h.exchange },
     {
       header: 'Qty',
-      value: (h) => quantity(h.quantity + h.t1_quantity),
+      value: (h) => quantity(totalHoldingQuantity(h)),
       align: 'right',
     },
     { header: 'Avg', value: (h) => money(h.average_price), align: 'right' },
     { header: 'LTP', value: (h) => money(h.last_price), align: 'right' },
     {
       header: 'Value',
-      value: (h) => money(h.last_price * h.quantity),
+      value: (h) => money(h.last_price * totalHoldingQuantity(h)),
       align: 'right',
     },
     {
@@ -126,7 +143,7 @@ async function holdings(ctx: Context, opts: { sort?: string }): Promise<void> {
     {
       header: 'P&L %',
       value: (h, io) => {
-        const invested = h.average_price * h.quantity;
+        const invested = holdingInvestedValue(h);
         const pct = invested === 0 ? 0 : (h.pnl / invested) * 100;
         return io.signed(pct, percent(pct));
       },
@@ -172,7 +189,7 @@ function sorter(field: string): (a: Holding, b: Holding) => number {
     case 'day':
       return (a, b) => b.day_change_percentage - a.day_change_percentage;
     case 'value':
-      return (a, b) => b.last_price * b.quantity - a.last_price * a.quantity;
+      return (a, b) => b.last_price * totalHoldingQuantity(b) - a.last_price * totalHoldingQuantity(a);
     default:
       throw new UsageError(`Unknown sort field "${field}".`, 'Valid fields: symbol, value, pnl, day.');
   }

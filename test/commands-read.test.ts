@@ -266,3 +266,33 @@ it('orders reconcile (no tag): lists only orders this CLI placed', async () => {
   // Only the kc-prefixed order; the manually-tagged and untagged ones are excluded.
   expect(ids).toEqual(['111']);
 });
+
+it('holdings: includes T1, pledged collateral, and MTF shares in Qty, Value, and totals', async () => {
+  pool()
+    .intercept({ path: '/portfolio/holdings', method: 'GET' })
+    .reply(200, {
+      status: 'success',
+      data: [
+        {
+          tradingsymbol: 'INFY',
+          exchange: 'NSE',
+          quantity: 10,
+          t1_quantity: 5,
+          collateral_quantity: 5,
+          mtf: { quantity: 10, average_price: 1200 },
+          average_price: 1000,
+          last_price: 1500,
+          pnl: 13000,
+          day_change: 10,
+          day_change_percentage: 0.67,
+        },
+      ],
+    });
+
+  const code = await invoke(['holdings']);
+  expect(code).toBe(ExitCode.Ok);
+  // Total qty = 10 + 5 + 5 + 10 = 30; Value = 30 * 1500 = 45,000; Invested = 20 * 1000 + 10 * 1200 = 32,000
+  expect(out).toContain('30');
+  expect(out).toContain('45,000.00');
+  expect(out).toContain('32,000.00');
+});

@@ -1,9 +1,10 @@
-import { stat } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import type { Context } from '../context.js';
 import { getSecret, keyringAvailable } from '../core/credentials.js';
 import { ExitCode } from '../core/errors.js';
-import { configFile } from '../core/paths.js';
+import { isStale } from '../core/instruments.js';
+import { configFile, credentialsFile, instrumentsCacheFile, sessionFile } from '../core/paths.js';
 import { isExpired, timeUntilExpiry } from '../core/session.js';
 import { renderKeyValue } from '../output/table.js';
 import { meetsFloor, NODE_FLOOR } from '../runtime.js';
@@ -54,9 +55,11 @@ async function doctor(ctx: Context): Promise<void> {
   const checks: Check[] = [
     checkNode(),
     await checkConfigFile(),
+    await checkStatePermissions(ctx),
     await checkKeyring(),
     await checkCredentials(ctx),
     checkSession(ctx),
+    await checkInstrumentCache(),
     await checkCallbackPort(ctx),
   ];
 
@@ -142,7 +145,99 @@ async function checkConfigFile(): Promise<Check> {
       hint: `Tighten it: chmod 600 ${path}`,
     };
   }
+
+  // Zerodha's official `zerodha/kite-cli` also defaults to ~/.config/kite/config.json
+  // on Linux and rewrites it on login/logout. Detect its keys so the two CLIs do not
+  // silently clobber each other's settings or access token.
+  try {
+    const raw = JSON.parse(await readFile(path, 'utf8')) as Record<string, unknown>;
+    if (typeof raw === 'object' && raw !== null && ('access_token' in raw || 'app_uuid' in raw)) {
+      return {
+        name: 'Config file',
+        status: 'warn',
+        detail: `${path} appears to be shared with Zerodha's official kite-cli`,
+        hint: 'Set KITE_CONFIG_DIR (e.g. ~/.config/kite-connect) so the two CLIs do not overwrite each other.',
+      };
+    }
+  } catch {
+    // JSON validity is already enforced when loadConfig() runs before doctor().
+  }
+
   return { name: 'Config file', status: 'ok', detail: path };
+}
+
+async function checkStatePermissions(ctx: Context): Promise<Check> {
+  if (process.platform === 'win32') {
+    return { name: 'State file permissions', status: 'ok', detail: 'managed by Windows ACLs' };
+  }
+  const files = [credentialsFile(), sessionFile(ctx.profile.name)];
+  const loose: string[] = [];
+  for (const path of files) {
+    try {
+      const info = await stat(path);
+      if ((info.mode & 0o077) !== 0) {
+        const mode = (info.mode & 0o777).toString(8).padStart(3, '0');
+        loose.push(`${path} (${mode})`);
+      }
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
+        return { name: 'State file permissions', status: 'warn', detail: `cannot stat ${path}` };
+      }
+    }
+  }
+  if (loose.length > 0) {
+    return {
+      name: 'State file permissions',
+      status: 'warn',
+      detail: `world- or group-readable: ${loose.join(', ')}`,
+      hint: 'Tighten permissions with `chmod 600` on the listed file(s).',
+    };
+  }
+  return { name: 'State file permissions', status: 'ok', detail: 'private (0600 or absent)' };
+}
+
+async function checkInstrumentCache(): Promise<Check> {
+  const path = instrumentsCacheFile();
+  let raw: string;
+  try {
+    raw = await readFile(path, 'utf8');
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
+      return { name: 'Instrument cache', status: 'ok', detail: 'not cached yet (downloads on first use)' };
+    }
+    return { name: 'Instrument cache', status: 'warn', detail: `cannot read ${path}` };
+  }
+  try {
+    const parsed = JSON.parse(raw) as { fetchedAt?: unknown; instruments?: unknown };
+    if (typeof parsed.fetchedAt !== 'string' || !Array.isArray(parsed.instruments)) {
+      return {
+        name: 'Instrument cache',
+        status: 'warn',
+        detail: 'corrupt cache file',
+        hint: 'Run `kite instruments refresh` to rebuild it.',
+      };
+    }
+    if (isStale(parsed.fetchedAt)) {
+      return {
+        name: 'Instrument cache',
+        status: 'warn',
+        detail: `stale (${parsed.instruments.length.toLocaleString('en-IN')} instruments)`,
+        hint: 'Run `kite instruments refresh` for today’s contract list.',
+      };
+    }
+    return {
+      name: 'Instrument cache',
+      status: 'ok',
+      detail: `${parsed.instruments.length.toLocaleString('en-IN')} instruments (fresh)`,
+    };
+  } catch {
+    return {
+      name: 'Instrument cache',
+      status: 'warn',
+      detail: 'corrupt cache file',
+      hint: 'Run `kite instruments refresh` to rebuild it.',
+    };
+  }
 }
 
 async function checkKeyring(): Promise<Check> {

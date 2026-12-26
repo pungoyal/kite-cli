@@ -1,6 +1,6 @@
-import { chmod, readFile, unlink, writeFile } from 'node:fs/promises';
+import { readFile, unlink } from 'node:fs/promises';
 import { z } from 'zod';
-import { configDir, ensurePrivateDir, sessionFile } from './paths.js';
+import { sessionFile, writePrivateFile } from './paths.js';
 
 /**
  * Non-secret session metadata.
@@ -44,15 +44,8 @@ export async function loadSessionMeta(profile = 'default'): Promise<SessionMeta 
 }
 
 export async function saveSessionMeta(meta: SessionMeta): Promise<void> {
-  await ensurePrivateDir(configDir());
   const path = sessionFile(meta.profile ?? 'default');
-  await writeFile(path, `${JSON.stringify(meta, null, 2)}\n`, {
-    mode: 0o600,
-    encoding: 'utf8',
-  });
-  if (process.platform !== 'win32') {
-    await chmod(path, 0o600);
-  }
+  await writePrivateFile(path, `${JSON.stringify(meta, null, 2)}\n`);
 }
 
 export async function clearSessionMeta(profile = 'default'): Promise<void> {

@@ -1,8 +1,8 @@
-import { rm } from 'node:fs/promises';
+import { chmod, mkdir, rm, writeFile } from 'node:fs/promises';
 import { PassThrough } from 'node:stream';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ExitCode } from '../src/core/errors.js';
-import { configDir } from '../src/core/paths.js';
+import { cacheDir, configDir, configFile, credentialsFile, instrumentsCacheFile } from '../src/core/paths.js';
 import { run } from '../src/run.js';
 import { meetsFloor } from '../src/runtime.js';
 
@@ -38,6 +38,7 @@ describe('kite doctor', () => {
 
   afterEach(async () => {
     await rm(configDir(), { recursive: true, force: true });
+    await rm(cacheDir(), { recursive: true, force: true });
   });
 
   const invoke = (args: string[]) => run({ argv: ['node', 'kite', ...args], streams: { stdout, stderr } });
@@ -72,5 +73,47 @@ describe('kite doctor', () => {
     expect(code).toBe(ExitCode.Ok);
     expect(out).toContain('Node runtime');
     expect(out).toContain('Login callback port');
+  });
+
+  it('warns when config.json appears to be shared with Zerodha official kite-cli', async () => {
+    await mkdir(configDir(), { recursive: true });
+    await writeFile(configFile(), JSON.stringify({ user_id: 'AB1234', access_token: 'tok', app_uuid: 'u' }), {
+      mode: 0o600,
+    });
+    const code = await invoke(['doctor', '--json']);
+    expect(code).toBe(ExitCode.Ok);
+    const doc = JSON.parse(out);
+    const cfg = doc.checks.find((c: { name: string }) => c.name === 'Config file');
+    expect(cfg.status).toBe('warn');
+    expect(cfg.detail).toMatch(/official kite-cli/i);
+    expect(cfg.hint).toMatch(/KITE_CONFIG_DIR/);
+  });
+
+  it('warns when credentials.enc has overly permissive permissions', async () => {
+    if (process.platform === 'win32') return;
+    await mkdir(configDir(), { recursive: true });
+    await writeFile(credentialsFile(), 'placeholder', { mode: 0o644 });
+    await chmod(credentialsFile(), 0o644);
+    const code = await invoke(['doctor', '--json']);
+    expect(code).toBe(ExitCode.Ok);
+    const doc = JSON.parse(out);
+    const perms = doc.checks.find((c: { name: string }) => c.name === 'State file permissions');
+    expect(perms.status).toBe('warn');
+    expect(perms.detail).toMatch(/644/);
+  });
+
+  it('reports instrument cache freshness', async () => {
+    await mkdir(cacheDir(), { recursive: true });
+    await writeFile(
+      instrumentsCacheFile(),
+      JSON.stringify({ fetchedAt: '2020-01-01T00:00:00.000Z', instruments: [] }),
+      'utf8',
+    );
+    const code = await invoke(['doctor', '--json']);
+    expect(code).toBe(ExitCode.Ok);
+    const doc = JSON.parse(out);
+    const cache = doc.checks.find((c: { name: string }) => c.name === 'Instrument cache');
+    expect(cache.status).toBe('warn');
+    expect(cache.detail).toMatch(/stale/i);
   });
 });

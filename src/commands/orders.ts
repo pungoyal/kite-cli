@@ -2,6 +2,7 @@ import { z } from 'zod';
 import type { Context } from '../context.js';
 import {
   AUTO_MARKET_PROTECTION,
+  DERIVATIVE_EXCHANGES,
   needsMarketProtection,
   ORDER_TYPES,
   type OrderType,
@@ -87,13 +88,17 @@ export const orderCommands: CommandFactory = (program, run) => {
     .option('-t, --type <type>', `Order type (${ORDER_TYPES.join(', ')})`, 'MARKET')
     .option('-p, --price <price>', 'Limit price (required for LIMIT and SL)')
     .option('--trigger-price <price>', 'Trigger price (required for SL and SL-M)')
-    .option('--product <product>', `Product (${PRODUCTS.join(', ')})`, 'CNC')
+    .option(
+      '--product <product>',
+      `Product (${PRODUCTS.join(', ')}); defaults to CNC on equity, required on derivatives`,
+    )
     .option('--variety <variety>', `Variety (${VARIETIES.join(', ')})`, 'regular')
     .option('--validity <validity>', `Validity (${VALIDITIES.join(', ')})`, 'DAY')
     .option('--validity-ttl <minutes>', 'Minutes to live, for TTL validity')
     .option('--disclosed-quantity <n>', 'Disclosed quantity')
     .option('--iceberg-legs <n>', 'Number of iceberg legs (2-50)')
     .option('--iceberg-quantity <n>', 'Quantity per iceberg leg')
+    .option('--auction-number <id>', 'Auction identifier (required when --variety is auction)')
     .option(
       '--market-protection <pct>',
       "Market protection for MARKET/SL-M: a % band (>0 to 100), or -1 for Kite's automatic band (the default)",
@@ -361,13 +366,14 @@ const PlaceOptionsSchema = z.object({
   type: z.string().default('MARKET'),
   price: z.coerce.number().positive().optional(),
   triggerPrice: z.coerce.number().positive().optional(),
-  product: z.string().default('CNC'),
+  product: z.string().optional(),
   variety: z.string().default('regular'),
   validity: z.string().default('DAY'),
   validityTtl: z.coerce.number().int().positive().optional(),
   disclosedQuantity: z.coerce.number().int().nonnegative().optional(),
   icebergLegs: z.coerce.number().int().min(2).max(50).optional(),
   icebergQuantity: z.coerce.number().int().positive().optional(),
+  auctionNumber: z.string().min(1).optional(),
   marketProtection: z.coerce.number().refine(isValidMarketProtection, MARKET_PROTECTION_MESSAGE).optional(),
   autoslice: z.boolean().optional(),
   tag: z
@@ -396,7 +402,13 @@ async function placeOrder(ctx: Context, rawOpts: unknown, command: { args: strin
   if (side !== 'BUY' && side !== 'SELL') throw new UsageError('--side must be BUY or SELL.');
 
   const orderType = normalise(opts.type, ORDER_TYPES, 'order type') as OrderType;
-  const product = normalise(opts.product, PRODUCTS, 'product') as Product;
+  if (!opts.product && DERIVATIVE_EXCHANGES.has(instrument.exchange)) {
+    throw new UsageError(
+      `--product is required on ${instrument.exchange}.`,
+      'CNC is an equity-delivery product; pass --product NRML or --product MIS.',
+    );
+  }
+  const product = normalise(opts.product ?? 'CNC', PRODUCTS, 'product') as Product;
   const validity = normalise(opts.validity, VALIDITIES, 'validity') as Validity;
   const variety = normalise(opts.variety, VARIETIES, 'variety', false) as Variety;
 
@@ -407,8 +419,30 @@ async function placeOrder(ctx: Context, rawOpts: unknown, command: { args: strin
   if ((orderType === 'SL' || orderType === 'SL-M') && opts.triggerPrice === undefined) {
     throw new UsageError(`--trigger-price is required for a ${orderType} order.`);
   }
+  if (orderType === 'SL' && opts.price !== undefined && opts.triggerPrice !== undefined) {
+    if (side === 'BUY' && opts.triggerPrice > opts.price) {
+      throw new UsageError(
+        'For a BUY SL order, --trigger-price cannot be higher than --price.',
+        'The trigger fires first and the limit price caps how high you are willing to pay.',
+      );
+    }
+    if (side === 'SELL' && opts.triggerPrice < opts.price) {
+      throw new UsageError(
+        'For a SELL SL order, --trigger-price cannot be lower than --price.',
+        'The trigger fires first and the limit price sets the lowest price you are willing to accept.',
+      );
+    }
+  }
   if (orderType === 'MARKET' && opts.price !== undefined) {
     throw new UsageError('--price cannot be used with a MARKET order.');
+  }
+  if (opts.disclosedQuantity !== undefined) {
+    if (opts.disclosedQuantity > opts.quantity) {
+      throw new UsageError('--disclosed-quantity cannot exceed --quantity.');
+    }
+    if (opts.disclosedQuantity > 0 && (instrument.exchange === 'NFO' || instrument.exchange === 'BFO')) {
+      throw new UsageError(`Disclosed quantity is not supported on ${instrument.exchange}.`);
+    }
   }
   if (opts.marketProtection !== undefined && !needsMarketProtection(orderType)) {
     throw new UsageError('--market-protection only applies to MARKET and SL-M orders.');
@@ -421,8 +455,20 @@ async function placeOrder(ctx: Context, rawOpts: unknown, command: { args: strin
   if (validity === 'TTL' && opts.validityTtl === undefined) {
     throw new UsageError('--validity-ttl is required when validity is TTL.');
   }
+  if (validity !== 'TTL' && opts.validityTtl !== undefined) {
+    throw new UsageError('--validity-ttl can only be used with --validity TTL.');
+  }
   if (variety === 'iceberg' && (opts.icebergLegs === undefined || opts.icebergQuantity === undefined)) {
     throw new UsageError('--iceberg-legs and --iceberg-quantity are required for an iceberg order.');
+  }
+  if (variety !== 'iceberg' && (opts.icebergLegs !== undefined || opts.icebergQuantity !== undefined)) {
+    throw new UsageError('--iceberg-legs and --iceberg-quantity can only be used with --variety iceberg.');
+  }
+  if (variety === 'auction' && opts.auctionNumber === undefined) {
+    throw new UsageError('--auction-number is required when --variety is auction.');
+  }
+  if (variety !== 'auction' && opts.auctionNumber !== undefined) {
+    throw new UsageError('--auction-number can only be used with --variety auction.');
   }
 
   // --- resolve the instrument so the preview shows what will really trade ---
@@ -573,6 +619,7 @@ async function placeOrder(ctx: Context, rawOpts: unknown, command: { args: strin
     validity_ttl: opts.validityTtl,
     iceberg_legs: opts.icebergLegs,
     iceberg_quantity: opts.icebergQuantity,
+    auction_number: opts.auctionNumber,
     market_protection: marketProtection,
     autoslice: opts.autoslice,
     tag,
@@ -696,6 +743,7 @@ async function reconcileAfterFailure(ctx: Context, tag: string, cause: Error): P
           order_ids: matches.map((o) => o.order_id),
           tag,
           reconciled: true,
+          placed: true,
         });
         return;
       }
@@ -824,6 +872,10 @@ async function modifyOrder(
   const lookup = await findOrder(ctx, orderId);
   const variety = resolveVariety(lookup, opts.variety, orderId, 'Modifying');
   const existing = lookup.status === 'found' ? lookup.order : undefined;
+
+  if (existing && TERMINAL_ORDER_STATUSES.has(existing.status)) {
+    throw new KiteCliError(`Order ${orderId} is already ${existing.status} and cannot be modified.`, ExitCode.Input);
+  }
 
   const changes: Array<{ label: string; value: string }> = [];
   const params: Parameters<typeof ctx.api.modifyOrder>[0] = {
